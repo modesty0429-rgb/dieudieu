@@ -13,6 +13,7 @@
           낮/밤 (일몰 시각, 밤 헬기 출동 중지, 밤 보행 기록, 잘못된 설정값)
           사계절 (여름이 봄보다 습하고 덜 탐, 겨울 눈 위로는 안 탐, 눈 위 발화·잘못된 계절은 오류)
           등산객 팀 (10팀, 등산로 가운데 찍은 위치에서 출발)
+          연기 (바람 아래쪽 연기를 피해 대피 경로를 고름)
   [휴대폰] WebAssembly 엔진·발화 정보 링크·등산로 붙이기 (node tools/mobile_test.mjs), PC 링크 → 휴대폰 좌표
   [Python] 기상청 격자 변환, 기상 응답 해석, 시나리오 파일 쓰기, 결과 읽기, 리포트 만들기,
            계절 지도 색
@@ -691,6 +692,33 @@ def test_past_weather(tmp: Path) -> None:
           out[-300:])
 
 
+def test_smoke(tmp: Path) -> None:
+    """연기: 설악산에서 연기 가중치를 1(연기 무시)로 두면 연기 속을 걷고, 기본값(3)이면 연기 적은 길로 돌아간다"""
+    import json
+    print("\n[엔진] 연기 피해 대피 경로")
+    base = SCENARIOS / "mountain_seoraksan.ini"
+    smoke = {}
+    times = {}
+    for penalty in ("1", "3"):
+        scenario = SCENARIOS / f"zz_test_smoke_{penalty}.ini"
+        scenario.write_text(base.read_text(encoding="utf-8") +
+                            f"\n[evacuation]\nsmoke_penalty = {penalty}\n", encoding="utf-8")
+        try:
+            code, _text = run_engine(scenario, "evac", tmp / scenario.stem)
+        finally:
+            scenario.unlink()
+        if code != 0:
+            check(f"설악산 대피 실행 (연기 가중치 {penalty})", False, _text[-300:])
+            return
+        evac = json.loads((tmp / scenario.stem / "evacuation.json").read_text(encoding="utf-8"))
+        routes = [h["route"] for h in evac["hikers"] if h["route"]["found"]]
+        smoke[penalty] = sum(r.get("smoke_min", 0) for r in routes)
+        times[penalty] = sum(r["travel_time_min"] for r in routes)
+    check("연기를 무시하면 연기 속을 걷는 팀이 있음", smoke["1"] > 10.0, str(smoke))
+    check("연기 가중치를 주면 연기 속 시간이 줄어듦", smoke["3"] < smoke["1"] * 0.5, str(smoke))
+    check("연기를 피하는 대신 걸리는 시간은 조금 늘어남", times["3"] >= times["1"], str(times))
+
+
 def main() -> int:
     exe = app_config.engine_path()
     print(f"엔진: {exe}")
@@ -709,6 +737,7 @@ def main() -> int:
         test_season(tmp)
         test_mountain_winter(tmp)
         test_hiker_teams(tmp)
+        test_smoke(tmp)
         test_mobile(tmp)
         test_python_helpers(tmp)
         test_real_mountains(tmp)

@@ -375,6 +375,7 @@ static void write_hiker_json(JsonWriter *w, const Scenario *sc, const Hiker *h)
         json_string(w, "exit_name", g->nodes[h->route.exit_node].name);
         json_number(w, "travel_time_min", h->route.travel_time_min);
         json_margin(w, "min_margin_min", h->route.min_margin_min);
+        json_number(w, "smoke_min", h->route.smoke_min);
         json_begin_array(w, "nodes");
         for (i = 0; i < h->route.node_count; i++) {
             json_int(w, NULL, g->nodes[h->route.nodes[i]].id);

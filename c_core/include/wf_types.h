@@ -185,6 +185,7 @@ typedef struct {
     int     exit_node;        /* 도착하는 대피소/주차장 인덱스 */
     double  travel_time_min;  /* 걸리는 시간 (분) */
     double  min_margin_min;   /* 경로 전체에서 가장 작은 안전 여유 (분) */
+    double  smoke_min;        /* 경로에서 연기 속을 걷는 시간 (분) */
     int     found;            /* 경로를 찾았으면 1 */
 } Route;
 
@@ -253,6 +254,8 @@ typedef struct {
     double notify_delay_min;  /* 발화 후 산불을 발견해 경보를 낼 수 있기까지 걸리는 시간 */
     double safe_margin_min;   /* 경로 탐색: 여유가 이 이상이면 똑같이 안전하다고 보고 빠른 길 선택 */
     double danger_radius_m;   /* 경로 탐색: 이 거리 안에 불이 있으면 그 지점은 위험 (복사열) */
+    double smoke_distance_m;  /* 연기 구역: 탄 곳에서 바람 부는 쪽으로 이 거리까지 연기 (0 이면 연기 계산 끔) */
+    double smoke_penalty;     /* 경로 탐색: 연기 속 1분을 이만큼의 분으로 쳐서 연기 적은 길을 고름 */
 } AlertSettings;
 
 /* 진화 자원 설정 */

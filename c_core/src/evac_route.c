@@ -15,6 +15,10 @@
  *   을 고른다. 다만 여유가 safe_margin_min(기본 30분) 이상이면 모두 "충분히 안전"하다고 보고
  *   그때부터는 빨리 도착하는 길을 고른다. (여유 1분을 더 얻으려고 크게 돌아가지 않도록)
  *
+ * [연기] (smoke_distance_m > 0 일 때)
+ *   불이 탄 곳에서 바람이 부는 쪽으로 연기가 깔린다. 연기 속을 걷는 1분을 smoke_penalty 분으로 쳐서
+ *   여유가 똑같이 충분한 길이 여러 개면 연기를 덜 지나는 길을 고른다. (안전 여유가 1순위인 것은 그대로)
+ *
  * [한계]
  *   도착 시각이 경로에 따라 달라지므로 이 방법이 항상 수학적 최적을 보장하지는 않는다.
  *   (가상 등산로 크기에서는 결과를 눈으로 검증할 수 있다 — docs/model.md 참고)
@@ -27,6 +31,7 @@
 
 #include "evac_route.h"
 #include "hiker.h"
+#include "weather.h"
 #include "pqueue.h"
 #include "grid.h"
 #include "util.h"
@@ -56,6 +61,7 @@ int build_danger_map(const Grid *grid, double radius_m, DangerMap *map)
     map->width = grid->width;
     map->height = grid->height;
     map->radius_m = radius_m;
+    map->smoke = NULL;
     map->time = (double *)wf_malloc((size_t)total * sizeof(double), "위험 지도");
     if (map->time == NULL) {
         return 0;
@@ -95,10 +101,98 @@ double danger_time_at(const DangerMap *map, int x, int y)
     return map->time[y * map->width + x];
 }
 
+/* ================================================================
+ * 연기 지도
+ * ================================================================ */
+
+#define SMOKE_MIN_WIND_MS   0.5    /* 이보다 약한 바람이면 연기가 위로 올라가 옆으로 깔리지 않는다고 봄 */
+#define SMOKE_SPREAD_DEG   15.0    /* 연기가 바람 방향 좌우로 퍼지는 각도 */
+
+/*
+ * 탄 칸 하나에서 바람 부는 쪽(bearing_deg 방향)으로 직선을 따라가며 연기가 오는 시각을 기록한다.
+ * 연기는 바람 속도로 움직인다고 보고, 도착 시각 = 불 도착 시각 + 거리 / 풍속.
+ */
+static void spread_smoke_ray(const Grid *grid, DangerMap *map, int x, int y, double start_min,
+                             double bearing_deg, double wind_ms, double distance_m)
+{
+    double step_m = grid->cell_size_m;
+    double dx = sin(deg_to_rad(bearing_deg));
+    double dy = -cos(deg_to_rad(bearing_deg));    /* y 가 커질수록 남쪽이므로 북쪽은 -y */
+    double d;
+
+    for (d = step_m; d <= distance_m; d += step_m) {
+        int nx = x + round_to_int(dx * d / step_m);
+        int ny = y + round_to_int(dy * d / step_m);
+        double t;
+
+        if (!grid_in_bounds(grid, nx, ny)) {
+            return;
+        }
+        t = start_min + d / (wind_ms * 60.0);
+        if (t < map->smoke[ny * map->width + nx]) {
+            map->smoke[ny * map->width + nx] = t;
+        }
+    }
+}
+
+/*
+ * 연기 지도를 만든다: 불이 지나간 칸마다 그 시각의 바람을 보고,
+ * 바람 부는 쪽으로 smoke_distance_m 까지 (가운데와 좌우 15° 세 줄) 연기가 오는 시각을 기록한다.
+ * 연기는 한번 덮이면 끝날 때까지 남아 있다고 본다. 성공 1, 실패 0 (연기 계산을 끈 경우도 1)
+ */
+int build_smoke_map(const Scenario *sc, DangerMap *map)
+{
+    const Grid *grid = &sc->grid;
+    int         total = grid->width * grid->height;
+    int         x, y, i;
+
+    map->smoke = NULL;
+    if (sc->alert.smoke_distance_m <= 0.0) {
+        return 1;
+    }
+    map->smoke = (double *)wf_malloc((size_t)total * sizeof(double), "연기 지도");
+    if (map->smoke == NULL) {
+        return 0;
+    }
+    for (i = 0; i < total; i++) {
+        map->smoke[i] = DANGER_NONE;
+    }
+    for (y = 0; y < grid->height; y++) {
+        for (x = 0; x < grid->width; x++) {
+            double        arrival = grid->cells[y][x].arrival_time;
+            double        blow_to;
+            WeatherRecord w;
+
+            if (!time_is_set(arrival)) {
+                continue;
+            }
+            get_weather_at(sc, arrival, NULL, &w);
+            if (w.wind_speed_ms < SMOKE_MIN_WIND_MS) {
+                continue;
+            }
+            blow_to = normalize_angle_deg(w.wind_dir_deg + 180.0);   /* 풍향은 "불어오는" 방위 */
+            spread_smoke_ray(grid, map, x, y, arrival, blow_to, w.wind_speed_ms, sc->alert.smoke_distance_m);
+            spread_smoke_ray(grid, map, x, y, arrival, blow_to - SMOKE_SPREAD_DEG, w.wind_speed_ms,
+                             sc->alert.smoke_distance_m);
+            spread_smoke_ray(grid, map, x, y, arrival, blow_to + SMOKE_SPREAD_DEG, w.wind_speed_ms,
+                             sc->alert.smoke_distance_m);
+        }
+    }
+    return 1;
+}
+
+/* 시각 t 에 (x, y) 가 연기 속이면 1 */
+int smoke_covers(const DangerMap *map, int x, int y, double t)
+{
+    return map->smoke != NULL && t >= map->smoke[y * map->width + x];
+}
+
 void free_danger_map(DangerMap *map)
 {
     free(map->time);
+    free(map->smoke);
     map->time = NULL;
+    map->smoke = NULL;
 }
 
 /* 여유 값이 "불이 오지 않음"을 뜻할 만큼 크면 1 */
@@ -151,12 +245,14 @@ int node_is_safe_exit(const Scenario *sc, const DangerMap *danger, int node)
  * 간선의 셀 목록은 edge.from → edge.to 순서이므로, 반대 방향이면 거꾸로 읽는다.
  */
 static void walk_edge(const Scenario *sc, const DangerMap *danger, int edge_index, int from_node,
-                      double start_time, double speed_kmh, double *end_time, double *min_margin)
+                      double start_time, double speed_kmh, double *end_time, double *min_margin,
+                      double *smoke_min)
 {
     const TrailEdge *edge = &sc->trails.edges[edge_index];
     int              forward = (edge->from == from_node);
     double           t = start_time;
     double           margin = DANGER_NONE;
+    double           smoke = 0.0;
     int              i;
 
     for (i = 0; i < edge->path_count; i++) {
@@ -165,7 +261,11 @@ static void walk_edge(const Scenario *sc, const DangerMap *danger, int edge_inde
 
         if (i > 0) {
             GridPoint prev = forward ? edge->path[i - 1] : edge->path[edge->path_count - i];
-            t += step_time_min(sc, prev, cur, speed_kmh, t);
+            double    step = step_time_min(sc, prev, cur, speed_kmh, t);
+            t += step;
+            if (smoke_covers(danger, cur.x, cur.y, t)) {
+                smoke += step;      /* 이 칸까지 걷는 동안 연기 속 */
+            }
         }
         cell_margin = danger_time_at(danger, cur.x, cur.y) - t;
         if (cell_margin < margin) {
@@ -174,6 +274,7 @@ static void walk_edge(const Scenario *sc, const DangerMap *danger, int edge_inde
     }
     *end_time = t;
     *min_margin = margin;
+    *smoke_min = smoke;
 }
 
 /* ================================================================
@@ -186,8 +287,14 @@ static double capped_margin(const Scenario *sc, double margin)
     return (margin > sc->alert.safe_margin_min) ? sc->alert.safe_margin_min : margin;
 }
 
-/* (여유 a, 시각 a)가 (여유 b, 시각 b)보다 좋은 경로이면 1 */
-static int label_is_better(const Scenario *sc, double margin_a, double time_a, double margin_b, double time_b)
+/* 경로 비교용 비용: 도착 시각 + 연기 속 시간 × (가중치 − 1). 연기가 없으면 도착 시각과 같다 */
+static double route_cost(const Scenario *sc, double time, double smoke_min)
+{
+    return time + smoke_min * (sc->alert.smoke_penalty - 1.0);
+}
+
+/* (여유 a, 비용 a)가 (여유 b, 비용 b)보다 좋은 경로이면 1 */
+static int label_is_better(const Scenario *sc, double margin_a, double cost_a, double margin_b, double cost_b)
 {
     double ca = capped_margin(sc, margin_a);
     double cb = capped_margin(sc, margin_b);
@@ -198,7 +305,7 @@ static int label_is_better(const Scenario *sc, double margin_a, double time_a, d
     if (ca < cb - MARGIN_EPS) {
         return 0;
     }
-    return time_a < time_b - MARGIN_EPS;
+    return cost_a < cost_b - MARGIN_EPS;
 }
 
 /* prev_node/prev_edge 를 거꾸로 따라가 경로(노드·간선 목록)를 만든다. */
@@ -235,6 +342,7 @@ static int build_route_from_labels(const int *prev_node, const int *prev_edge, i
 typedef struct {
     double *best_margin;   /* 그 노드까지 가는 가장 좋은 경로의 최소 안전 여유 */
     double *best_time;     /* 그때의 도착 시각 */
+    double *best_smoke;    /* 그때까지 연기 속을 걸은 시간 (분) */
     int    *prev_node;     /* 그 경로에서 바로 앞 노드 (경로를 거꾸로 따라갈 때 사용) */
     int    *prev_edge;     /* 바로 앞 노드에서 온 간선 */
     int    *done;          /* 1이면 확정된 노드 (더 좋은 경로가 나올 수 없음) */
@@ -247,10 +355,12 @@ static int labels_create(RouteLabels *labels, int n)
 
     labels->best_margin = (double *)wf_malloc((size_t)n * sizeof(double), "경로 탐색 여유");
     labels->best_time = (double *)wf_malloc((size_t)n * sizeof(double), "경로 탐색 시각");
+    labels->best_smoke = (double *)wf_calloc((size_t)n, sizeof(double), "경로 탐색 연기 시간");
     labels->prev_node = (int *)wf_malloc((size_t)n * sizeof(int), "경로 탐색 이전 노드");
     labels->prev_edge = (int *)wf_malloc((size_t)n * sizeof(int), "경로 탐색 이전 간선");
     labels->done = (int *)wf_calloc((size_t)n, sizeof(int), "경로 탐색 완료 표시");
-    if (labels->best_margin == NULL || labels->best_time == NULL || labels->prev_node == NULL ||
+    if (labels->best_margin == NULL || labels->best_time == NULL || labels->best_smoke == NULL ||
+        labels->prev_node == NULL ||
         labels->prev_edge == NULL || labels->done == NULL) {
         return 0;
     }
@@ -267,6 +377,7 @@ static void labels_free(RouteLabels *labels)
 {
     free(labels->best_margin);
     free(labels->best_time);
+    free(labels->best_smoke);
     free(labels->prev_node);
     free(labels->prev_edge);
     free(labels->done);
@@ -287,21 +398,26 @@ static int relax_neighbors(const Scenario *sc, const DangerMap *danger, int node
         int              edge_index = g->adjacent[node].data[k];
         const TrailEdge *edge = &g->edges[edge_index];
         int              other = (edge->from == node) ? edge->to : edge->from;
-        double           end_time, edge_margin, new_margin;
+        double           end_time, edge_margin, new_margin, edge_smoke, new_smoke, new_cost;
 
         if (labels->done[other]) {
             continue;
         }
-        walk_edge(sc, danger, edge_index, node, labels->best_time[node], speed_kmh, &end_time, &edge_margin);
+        walk_edge(sc, danger, edge_index, node, labels->best_time[node], speed_kmh, &end_time, &edge_margin,
+                  &edge_smoke);
         /* 경로의 최소 여유 = min(지금까지의 최소 여유, 이 간선의 최소 여유) */
         new_margin = (edge_margin < labels->best_margin[node]) ? edge_margin : labels->best_margin[node];
+        new_smoke = labels->best_smoke[node] + edge_smoke;
+        new_cost = route_cost(sc, end_time, new_smoke);
 
-        if (label_is_better(sc, new_margin, end_time, labels->best_margin[other], labels->best_time[other])) {
+        if (label_is_better(sc, new_margin, new_cost, labels->best_margin[other],
+                            route_cost(sc, labels->best_time[other], labels->best_smoke[other]))) {
             labels->best_margin[other] = new_margin;
             labels->best_time[other] = end_time;
+            labels->best_smoke[other] = new_smoke;
             labels->prev_node[other] = node;
             labels->prev_edge[other] = edge_index;
-            if (pq_push(pq, -capped_margin(sc, new_margin), end_time, other) != 0) {
+            if (pq_push(pq, -capped_margin(sc, new_margin), new_cost, other) != 0) {
                 return 0;
             }
         }
@@ -319,8 +435,10 @@ static int pick_best_exit(const Scenario *sc, const DangerMap *danger, const Rou
         if (labels->best_time[i] >= NO_LABEL_TIME || !node_is_safe_exit(sc, danger, i)) {
             continue;
         }
-        if (best_exit < 0 || label_is_better(sc, labels->best_margin[i], labels->best_time[i],
-                                             labels->best_margin[best_exit], labels->best_time[best_exit])) {
+        if (best_exit < 0 ||
+            label_is_better(sc, labels->best_margin[i], route_cost(sc, labels->best_time[i], labels->best_smoke[i]),
+                            labels->best_margin[best_exit],
+                            route_cost(sc, labels->best_time[best_exit], labels->best_smoke[best_exit]))) {
             best_exit = i;
         }
     }
@@ -378,6 +496,7 @@ int find_safest_route(const Scenario *sc, const DangerMap *danger, int start_nod
             route->exit_node = best_exit;
             route->travel_time_min = labels.best_time[best_exit] - start_time;
             route->min_margin_min = labels.best_margin[best_exit];
+            route->smoke_min = labels.best_smoke[best_exit];
             route->found = 1;
             status = 1;
         } else {

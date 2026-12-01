@@ -231,10 +231,11 @@ int run_evacuation(Scenario *sc, EvacSummary *summary)
     }
 
     /* 1) 위험 지도 */
-    alert_map.time = NULL;
-    route_map.time = NULL;
+    alert_map.time = alert_map.smoke = NULL;
+    route_map.time = route_map.smoke = NULL;
     if (!build_danger_map(&sc->grid, sc->alert.check_radius_m, &alert_map) ||
-        !build_danger_map(&sc->grid, sc->alert.danger_radius_m, &route_map)) {
+        !build_danger_map(&sc->grid, sc->alert.danger_radius_m, &route_map) ||
+        !build_smoke_map(sc, &route_map)) {
         free_danger_map(&alert_map);
         free_danger_map(&route_map);
         return 0;
