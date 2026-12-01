@@ -356,7 +356,7 @@ function refresh() {
   $('alert-advice').textContent = advice;
   $('info-heading').textContent = headingAdvice(res, me, walkStatus);
   $('info-route').textContent = route.found
-    ? `🧭 추천 대피: ${route.exit_name}까지 ${Math.round(route.travel_time_min)}분${route.min_margin_min !== null ? ` · 가장 위험한 곳에서도 불보다 ${Math.round(route.min_margin_min)}분 먼저 지나감` : ''}`
+    ? `🧭 추천 대피: ${route.exit_name}까지 ${Math.round(route.travel_time_min)}분${route.min_margin_min !== null ? ` · 가장 위험한 곳에서도 불보다 ${Math.round(route.min_margin_min)}분 먼저 지나감` : ''}${route.smoke_min >= 1 ? ` · 연기 구간 약 ${Math.round(route.smoke_min)}분 (연기가 가장 적은 길)` : ''}`
     : '🧭 안전한 대피 경로 없음';
   const w = app.fire.weather;
   const season = res.summary.season;
@@ -370,12 +370,43 @@ function refresh() {
   app.lastLevel = level;
 }
 
-// ------------------------------------------------------------ 경보 알림 (진동·알림·깜빡임)
+// ------------------------------------------------------------ 경고음 (진동이 안 되는 아이폰도 소리로 알림)
+// 휴대폰 브라우저는 사용자가 화면을 한 번 눌러야 소리를 낼 수 있으므로, 첫 터치 때 소리 장치를 미리 켜 둔다.
+let audioCtx = null;
+function unlockSound() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return;
+  if (!audioCtx) audioCtx = new Ctx();
+  if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+}
+
+// 삐 소리 여러 번: 주의는 1번, 대피 준비·즉시 대피·고립은 높낮이를 바꿔 3번
+function playAlarm(urgent) {
+  if (!audioCtx || audioCtx.state !== 'running') return;
+  const beeps = urgent ? [880, 660, 880] : [880];
+  const now = audioCtx.currentTime;
+  beeps.forEach((freq, i) => {
+    const start = now + i * 0.35;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'square';
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.exponentialRampToValueAtTime(0.3, start + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.28);
+    osc.connect(gain).connect(audioCtx.destination);
+    osc.start(start);
+    osc.stop(start + 0.3);
+  });
+}
+
+// ------------------------------------------------------------ 경보 알림 (진동·경고음·알림·깜빡임)
 async function notify(L, remaining, route) {
   $('alert').classList.remove('flash');
   void $('alert').offsetWidth;
   $('alert').classList.add('flash');
   if (navigator.vibrate) navigator.vibrate(L.key === 'caution' ? [200] : [400, 150, 400, 150, 600]);
+  playAlarm(L.key !== 'caution');
   const body = `${Number.isFinite(remaining) ? `불까지 ${minutesText(remaining)}. ` : ''}${route.found ? `${route.exit_name} 방향으로 대피` : '119 구조 요청'}`;
   if ('Notification' in window && Notification.permission === 'granted') {
     try {
@@ -468,9 +499,11 @@ function bindUi() {
   $('demo-follow').onchange = (e) => { app.follow = e.target.checked; if (!app.follow && app.me) compute(); };
 
   $('set-notify').onclick = async () => {
-    if (!('Notification' in window)) return toast('이 브라우저는 알림을 지원하지 않습니다. 진동과 화면 경보로 알려 드립니다.');
+    unlockSound();
+    playAlarm(false);   /* 소리가 나는지 미리 들려 주기 */
+    if (!('Notification' in window)) return toast('이 브라우저는 알림을 지원하지 않습니다. 경고음·진동과 화면 경보로 알려 드립니다.');
     const p = await Notification.requestPermission();
-    toast(p === 'granted' ? '경보 알림을 켰습니다.' : '알림이 꺼져 있습니다. 진동과 화면 경보로 알려 드립니다.');
+    toast(p === 'granted' ? '경보 알림과 경고음을 켰습니다.' : '알림이 꺼져 있습니다. 경고음·진동과 화면 경보로 알려 드립니다.');
   };
   $('set-offline').onclick = () => saveOffline();
   $('set-speed').onchange = () => compute();
@@ -503,6 +536,7 @@ async function saveOffline() {
 // ------------------------------------------------------------ 시작
 async function main() {
   bindUi();
+  document.addEventListener('pointerdown', unlockSound);   // 아무 곳이나 처음 누를 때 경고음 준비
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }

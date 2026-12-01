@@ -614,6 +614,7 @@ static int parse_hiker_record(char **tokens, int token_count, const char *path, 
     hiker->route.exit_node = -1;
     hiker->route.travel_time_min = 0.0;
     hiker->route.min_margin_min = 0.0;
+    hiker->route.smoke_min = 0.0;
     hiker->route.found = 0;
     return 1;
 }

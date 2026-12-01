@@ -67,6 +67,8 @@ void scenario_set_defaults(Scenario *sc)
     sc->alert.notify_delay_min = 10.0;
     sc->alert.safe_margin_min = 30.0;
     sc->alert.danger_radius_m = 60.0;
+    sc->alert.smoke_distance_m = 800.0;   /* [가정] 연기가 짙게 깔리는 거리 */
+    sc->alert.smoke_penalty = 3.0;        /* [가정] 연기 속 1분 = 맑은 길 3분 */
 
     sc->supp.firebreak_cells = 40;
     sc->supp.firebreak_ready_min = 60.0;
@@ -369,6 +371,12 @@ static int apply_evacuation(Scenario *sc, const SettingContext *ctx, const char 
     }
     if (str_equals_ignore_case(ctx->key, "danger_radius_m")) {
         return read_double_setting(ctx, value, 0.0, 1000.0, &a->danger_radius_m);
+    }
+    if (str_equals_ignore_case(ctx->key, "smoke_distance_m")) {
+        return read_double_setting(ctx, value, 0.0, 5000.0, &a->smoke_distance_m);
+    }
+    if (str_equals_ignore_case(ctx->key, "smoke_penalty")) {
+        return read_double_setting(ctx, value, 1.0, 20.0, &a->smoke_penalty);
     }
     return warn_unknown_key(ctx);
 }

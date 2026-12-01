@@ -532,6 +532,9 @@ void print_evacuation_table(const Scenario *sc, const EvacSummary *summary)
             } else {
                 printf("%.0f분\n", h->route.min_margin_min);
             }
+            if (h->route.smoke_min >= 0.5) {
+                printf("    연기 속을 걷는 시간 %.0f분 (연기가 적은 길을 우선 고름)\n", h->route.smoke_min);
+            }
         } else {
             printf("    경로: 안전한 대피 목적지까지 갈 수 있는 길이 없음 → 구조 요청\n");
         }

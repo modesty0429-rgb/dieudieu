@@ -17,10 +17,13 @@ typedef struct {
     int     width, height;
     double  radius_m;
     double *time;           /* width × height 1차원 배열, (x, y) → time[y * width + x] */
+    double *smoke;          /* 셀마다 연기가 처음 덮는 시각 (분). NULL 이면 연기를 계산하지 않음 */
 } DangerMap;
 
 int    build_danger_map(const Grid *grid, double radius_m, DangerMap *map);
 double danger_time_at(const DangerMap *map, int x, int y);
+int    build_smoke_map(const Scenario *sc, DangerMap *map);
+int    smoke_covers(const DangerMap *map, int x, int y, double t);
 void   free_danger_map(DangerMap *map);
 
 int    node_is_safe_exit(const Scenario *sc, const DangerMap *danger, int node);
