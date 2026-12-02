@@ -700,7 +700,7 @@ def test_weather_season(tmp: Path) -> None:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication
     from views.scenario_panel import ScenarioPanel
-    from services.scenario_writer import write_scenario
+    from services.scenario_writer import read_ini, write_scenario
 
     app = QApplication.instance() or QApplication([])
     sample = (PROJECT_ROOT / "data" / "weather" / "sample_spring_dry.csv").read_text(encoding="utf-8")
@@ -726,6 +726,30 @@ def test_weather_season(tmp: Path) -> None:
         check(f"{month}월 자료 → 엔진 계절 {expected}", season.get("key") == expected
               and (season.get("snow_line_m", 0) > 0) == (expected == "winter"), out[-300:])
         panel.deleteLater()
+
+    # 시작 날짜·시각 바꾸기: 기상청 자료를 써도 자료 기간 안에서 바꿀 수 있고, 계절 평년 날씨에서는 날짜도 자유롭게
+    from PySide6.QtCore import QDate, QDateTime, QTime
+    panel = ScenarioPanel()
+    csv = tmp / "kma_10.csv"
+    panel.set_weather_override((csv, "2025-10-05 13:00"))
+    group = panel.daylight_group
+    group.start_time.setDateTime(QDateTime(QDate(2025, 10, 5), QTime(16, 30)))
+    scenario = write_scenario(panel.current_scenario(), panel.build_overrides(), "_test_start_time")
+    start = read_ini(scenario).get("time", "start_datetime")
+    scenario.unlink()
+    check("기상청 자료를 써도 시작 시각을 바꿀 수 있음 (13:00 → 16:30)", start.strip() == "2025-10-05 16:30", start)
+    group.start_time.setDateTime(QDateTime(QDate(2025, 12, 25), QTime(9, 0)))
+    from services.weather_api import read_weather_csv
+    last = max(r.time for r in read_weather_csv(csv))
+    check("기상청 자료 기간 밖은 고를 수 없음 (자료 끝으로 맞춤)", group.start_datetime() == last, str(group.start_datetime()))
+    panel.set_weather_override(None)
+    panel.weather_season_radio.setChecked(True)
+    group.start_time.setDateTime(QDateTime(QDate(2026, 3, 28), QTime(14, 0)))
+    scenario = write_scenario(panel.current_scenario(), panel.build_overrides(), "_test_start_time")
+    start = read_ini(scenario).get("time", "start_datetime").strip()
+    scenario.unlink()
+    check("계절 평년 날씨에서는 날짜·시각 모두 바꿀 수 있음", start == "2026-03-28 14:00", start)
+    panel.deleteLater()
     app.processEvents()
 
 
