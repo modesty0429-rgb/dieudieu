@@ -28,6 +28,7 @@ from services import app_config, mountain_builder, season_render
 from services.result_loader import parse_datetime, season_from_ini, season_from_month
 from views.hiker_group import HikerGroup
 from services.scenario_writer import ScenarioOverrides, SeasonPreset, load_season_presets, read_ini
+from services.weather_api import read_weather_csv
 from views.daylight_group import DaylightGroup
 from views.weather_dialog import WeatherDialog
 
@@ -93,6 +94,7 @@ class ScenarioPanel(QScrollArea):
         layout.addWidget(self._build_weather_group())
         layout.addWidget(self._build_simulation_group())
         self.daylight_group = DaylightGroup()          # (8단계) 낮/밤
+        self.daylight_group.start_changed.connect(self._on_start_changed)
         layout.addWidget(self.daylight_group)
         layout.addWidget(self._build_suppression_group())
         layout.addWidget(self._build_montecarlo_group())
@@ -382,8 +384,6 @@ class ScenarioPanel(QScrollArea):
             o.set("weather", "file", relative)
         self.daylight_group.apply(o)
         self.hiker_group.apply(o, self.current_scenario().parent)
-        if self.weather_override is not None and self.weather_file_radio.isChecked():
-            o.set("time", "start_datetime", self.weather_override[1])   # 실제 기상의 시작 시각이 우선
         preset = self._current_preset()
         if preset is not None:
             o.set("moisture", "live_moisture_factor", preset.live_moisture_factor)
@@ -454,6 +454,11 @@ class ScenarioPanel(QScrollArea):
             self.daylight_group.set_date(preset.date)
         self.season_preview_changed.emit(preset.key, line)
 
+    def _on_start_changed(self) -> None:
+        """시작 날짜를 바꾸면, 기상청 자료를 쓰는 중이고 계절을 따로 고르지 않았을 때 그 달의 계절 지도로"""
+        if self._uses_weather_override() and self._current_preset() is None:
+            self._emit_scenario_season()
+
     def _uses_weather_override(self) -> bool:
         return self.weather_override is not None and self.weather_file_radio.isChecked()
 
@@ -462,7 +467,7 @@ class ScenarioPanel(QScrollArea):
         불러온 기상청 자료를 쓸 때의 계절: 자료 시작 날짜의 달로 정한다. (C 엔진 season = auto 와 같은 규칙)
         겨울이면 이 산의 눈 경계(winter_snow_line_m) 위는 눈 → 지도에 눈, 불도 넘어가지 못함
         """
-        start = parse_datetime(self.weather_override[1]) if self.weather_override else None
+        start = self.daylight_group.start_datetime() if self.weather_override else None
         if start is None:
             return None, 0.0
         season = season_from_month(start.month)
@@ -475,9 +480,9 @@ class ScenarioPanel(QScrollArea):
         if self._uses_weather_override():
             season, snow = self._weather_season()
             if season is not None:
-                month = parse_datetime(self.weather_override[1]).month
+                month = self.daylight_group.start_datetime().month
                 line = f", 해발 {snow:g} m 이상 눈" if snow > 0 else ""
-                self.season_note.setText(f"기상청 자료 시작이 {month}월 → {season_render.SEASON_ICONS[season]} "
+                self.season_note.setText(f"시작이 {month}월 → {season_render.SEASON_ICONS[season]} "
                                          f"{season_render.SEASON_LABELS[season]} 지도{line}")
         else:
             self.season_note.setText("")
@@ -488,6 +493,7 @@ class ScenarioPanel(QScrollArea):
 
     def _on_weather_mode_changed(self) -> None:
         self._update_weather_enabled()
+        self._update_start_range()
         if self._current_preset() is None:          # 계절을 직접 골랐으면 그 계절 그대로
             self._emit_scenario_season()
 
@@ -501,19 +507,42 @@ class ScenarioPanel(QScrollArea):
     def set_weather_override(self, override: tuple[Path, str] | None) -> None:
         """불러온 기상 파일을 쓰도록 설정한다. (None 이면 시나리오 파일의 기상 그대로)"""
         self.weather_override = override
-        self.daylight_group.set_start_locked(override[1] if override is not None else None)
         if override is None:
             self.weather_file_label.setText("")
             self._update_weather_enabled()
+            self._update_start_range()
             if self._current_preset() is None:
                 self._emit_scenario_season()
             return
         path, start = override
-        self.weather_file_label.setText(f"사용할 기상 파일: {path.name} (시작 {start})")
+        self.weather_file_label.setText(f"사용할 기상 파일: {path.name} (자료 시작 {start})")
         self.season_combo.setCurrentIndex(0)
         self.weather_file_radio.setChecked(True)
         self._update_weather_enabled()
+        self._update_start_range(parse_datetime(start))  # 시작은 자료의 첫 시각으로, 자료 기간 안에서 바꿀 수 있음
         self._emit_scenario_season()               # 지도 색을 기상청 자료 날짜의 계절로 (꽃·단풍·눈)
+
+    def _active_weather_file(self) -> Path | None:
+        """지금 쓰는 기상 파일 (불러온 기상청 자료, 아니면 시나리오의 기상 파일). 파일 방식이 아니면 None"""
+        if not self.weather_file_radio.isChecked():
+            return None
+        if self.weather_override is not None:
+            return self.weather_override[0]
+        value = read_ini(self.current_scenario()).get("weather", "file", fallback="").split("#")[0].strip()
+        return (self.current_scenario().parent / value) if value else None
+
+    def _update_start_range(self, start=None) -> None:
+        """기상 파일을 쓰면 시작 날짜·시각을 그 파일에 자료가 있는 기간 안으로 제한한다"""
+        path = self._active_weather_file()
+        period = None
+        if path is not None:
+            try:
+                rows = read_weather_csv(path)
+                if rows:
+                    period = (rows[0].time, rows[-1].time)
+            except (OSError, ValueError):
+                period = None
+        self.daylight_group.set_weather_range(period, start)
 
     def _update_weather_enabled(self) -> None:
         """고른 기상 방식에 필요한 것만 보여 준다: 직접 입력 → 값 슬라이더, 기상 파일 → 불러온 파일 이름"""

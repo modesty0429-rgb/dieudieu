@@ -191,8 +191,7 @@ class MobileDialog(QDialog):
     def _fire_time(self) -> datetime:
         if self.now_check.isChecked():
             return datetime.now().replace(second=0, microsecond=0)
-        group = self.panel.daylight_group
-        return datetime.strptime(f"{group.date()} {group.start_time.time().toString('HH:mm')}", "%Y-%m-%d %H:%M")
+        return self.panel.daylight_group.start_datetime()
 
     def _weather(self, when: datetime):
         p = self.panel

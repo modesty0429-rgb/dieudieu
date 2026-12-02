@@ -36,7 +36,7 @@
 다시 만들 때는 앱을 닫고 실행합니다. 예전 앱 폴더는 새로 만들어지지만, 넣어 둔 API 키(`config\api_keys.ini`)는 자동으로 옮겨 둡니다 (배포용 zip 에는 넣지 않음).
 
 **직접 하려면**: `c_core\build.bat` (일반 명령 창에서도 Visual Studio 를 찾아 빌드) → `python -m pip install -r gui/requirements.txt` → `python gui/main.py`.
-자동 테스트는 `python tools/run_tests.py` (98개).
+자동 테스트는 `python tools/run_tests.py` (101개).
 
 **휴대폰 앱**: 휴대폰 브라우저로 `https://modesty0429-rgb.github.io/dieudieu/mobile/` 을 열고 홈 화면에 추가합니다. (5-2 참고)
 
