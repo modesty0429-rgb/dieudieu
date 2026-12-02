@@ -18,7 +18,7 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (QDockWidget, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow, QSizePolicy,
                                QMessageBox, QProgressBar, QTabWidget, QVBoxLayout, QWidget)
@@ -86,6 +86,12 @@ class MainWindow(QMainWindow):
         self.result: SimulationResult | None = None
         self.preview = None                      # 실행 전 지도 (시나리오 파일에서 읽음)
         self.runner = EngineRunner(self)
+        from services.realtime_listener import HikerListener
+        self.live_listener = HikerListener(self)     # (12단계) 등산객 휴대폰 실시간 위치
+        self.live_reports: list = []
+        self.live_timer = QTimer(self)               # 오래 소식 없는 휴대폰을 지도에서 빼기 위해 30초마다 다시 그림
+        self.live_timer.timeout.connect(self._refresh_live)
+        self.live_timer.start(30_000)
 
         self._build_widgets()
         self._build_menu()
@@ -149,7 +155,7 @@ class MainWindow(QMainWindow):
         folder_action.triggered.connect(self._open_output_folder)
         quit_action = QAction("종료", self)
         quit_action.triggered.connect(self.close)
-        mobile_action = QAction("📱 휴대폰으로 발화 정보 보내기 (링크·QR)...", self)
+        mobile_action = QAction("📡 휴대폰으로 산불 경보 보내기 (실시간)...", self)
         mobile_action.triggered.connect(self._open_mobile_dialog)
         file_menu.addAction(open_action)
         file_menu.addAction(folder_action)
@@ -172,6 +178,10 @@ class MainWindow(QMainWindow):
         self.map_view.cell_clicked.connect(self._on_map_clicked)
         self.panel.hiker_group.teams_changed.connect(self._on_teams_changed)
         self.panel.hiker_group.pick_mode_changed.connect(self._on_pick_mode)
+        self.panel.hiker_group.live_toggled.connect(self._on_live_toggled)
+        self.panel.hiker_group.live_import_requested.connect(self._import_live_hikers)
+        self.live_listener.report_received.connect(self._on_live_report)
+        self.live_listener.state_changed.connect(self._on_live_state)
         self.playback.time_changed.connect(self.map_view.set_time)
         self.playback.time_changed.connect(self.evacuation_view.update_time)
         self.playback.time_changed.connect(self.suppression_view.update_time)
@@ -218,6 +228,8 @@ class MainWindow(QMainWindow):
             return
         self.preview = preview
         self.panel.hiker_group.load(preview.nodes, preview.edges, preview.hikers)   # (10단계) 등산객 팀
+        if self.live_listener.running and self.live_listener.mountain != self._current_mountain():
+            self.panel.hiker_group.live_button.setChecked(False)     # 다른 산으로 바꾸면 위치 받기 끔
         self._show_preview(preview)
         self.panel.emit_season_preview()          # 계절을 골라 둔 채 산을 바꿔도 그 산의 계절 지도로
         self.status_bar.show_message(f"시나리오 '{preview.name}' 지도 ({preview.width}×{preview.height}칸)")
@@ -266,11 +278,96 @@ class MainWindow(QMainWindow):
         if on:
             self.status_bar.show_message("📍 지도의 등산로(점선)를 클릭해 팀 위치를 정하세요. 발화 지점은 바뀌지 않습니다.")
 
+    # ------------------------------------------------------------------
+    # (12단계) 휴대폰 실시간 연동: 등산객 위치 받기
+    # ------------------------------------------------------------------
+    def _current_mountain(self) -> str | None:
+        from services import mountain_builder
+        return mountain_builder.scenario_mountain_id(self.panel.current_scenario())
+
+    def _on_live_toggled(self, on: bool) -> None:
+        mountain = self._current_mountain()
+        if on and mountain is None:
+            self.status_bar.show_message("실제 산 시나리오에서만 휴대폰 위치를 받을 수 있습니다.", theme.ERROR)
+            self.panel.hiker_group.live_button.setChecked(False)
+            return
+        if on:
+            if self.live_listener.mountain != mountain:
+                self.live_reports = []
+            self.live_listener.start(mountain)
+        else:
+            self.live_listener.stop()
+        self._refresh_live()
+
+    def start_live_hikers(self) -> None:
+        """경보를 보내면 그 산 등산객 위치 받기를 자동으로 켠다"""
+        self.panel.hiker_group.live_button.setChecked(True)
+        if self.live_listener.mountain != self._current_mountain():
+            self._on_live_toggled(True)
+
+    def _on_live_state(self, text: str) -> None:
+        self.live_state = text
+        self._refresh_live()
+
+    def _on_live_report(self, report) -> None:
+        if report is None or self.live_listener.mountain != self._current_mountain():
+            return
+        self.live_reports.append(report)
+        self._refresh_live()
+        if report.status == "stuck":
+            self.status_bar.show_message(f"🆘 {report.name} ({report.people}명): 안전한 대피 경로 없음 → 구조 필요", theme.ERROR)
+
+    def _refresh_live(self) -> None:
+        """받은 휴대폰 위치를 지도와 등산객 팀 상자에 보여 준다"""
+        from services import realtime
+        group = self.panel.hiker_group
+        mountain = self._current_mountain()
+        if not group.live_button.isChecked() or mountain is None or mountain != self.live_listener.mountain:
+            self.map_view.set_live_hikers([])
+            group.set_live_summary("", False)
+            return
+        latest = realtime.latest_reports(self.live_reports)
+        self.live_reports = latest
+        colors = {"wait": theme.ALERT_COLORS["NONE"], "evac": theme.ALERT_COLORS["PREPARE"],
+                  "done": "#9aa0a6", "stuck": theme.ALERT_COLORS["ISOLATED"]}
+        spots = []
+        for r in latest:
+            x, y = realtime.report_cell(mountain, r)
+            spots.append((x, y, f"📱{r.name[1:]} {r.people}명 {r.status_label}", colors.get(r.status, "#ffffff")))
+        self.map_view.set_live_hikers(spots)
+        counts = {key: sum(1 for r in latest if r.status == key) for key in realtime.STATUS_LABELS}
+        people = sum(r.people for r in latest)
+        text = getattr(self, "live_state", "")
+        if latest:
+            parts = [f"{realtime.STATUS_LABELS[k]} {n}" for k, n in counts.items() if n]
+            last = max(r.time for r in latest)
+            text = (f"📱 휴대폰 {len(latest)}대, {people}명 ({', '.join(parts)}) · 마지막 {last:%H:%M:%S}"
+                    + (f"\n{text}" if text.startswith("⚠") else ""))
+        group.set_live_summary(text, any(r.status != "done" for r in latest))
+
+    def _import_live_hikers(self) -> None:
+        """받은 휴대폰 위치 → 등산객 팀 (다음 실행의 대피 계산에 사용)"""
+        from services import realtime
+        mountain = self._current_mountain()
+        if mountain is None or getattr(self, "preview", None) is None:
+            return
+        group = self.panel.hiker_group
+        teams, skipped = realtime.reports_to_teams(mountain, realtime.latest_reports(self.live_reports),
+                                                   group.nodes, group.edges, (self.preview.width, self.preview.height))
+        note = f" (뺀 휴대폰: {', '.join(skipped)})" if skipped else ""
+        if not teams:
+            self.status_bar.show_message(f"팀으로 바꿀 수 있는 휴대폰 위치가 없습니다{note}", theme.ERROR)
+            return
+        group.set_teams(teams)
+        self.status_bar.show_message(f"📱 받은 휴대폰 위치로 등산객 {len(teams)}팀을 만들었습니다. ▶ 실행으로 대피를 계산하세요.{note}")
+
     def _open_mobile_dialog(self) -> None:
-        """(11단계) 관제: 지금 발화 지점·날씨를 휴대폰 앱 링크·QR 로"""
+        """(11·12단계) 관제: 지금 발화 지점·날씨를 휴대폰으로 (실시간 경보, 예비로 링크·QR)"""
         try:
             from views.mobile_dialog import MobileDialog
-            MobileDialog(self.panel, self).exec()
+            dialog = MobileDialog(self.panel, self)
+            dialog.alert_sent.connect(lambda _m: self.start_live_hikers())
+            dialog.exec()
         except Exception as error:           # noqa: BLE001 — 아무 반응 없이 끝나지 않게 오류를 보여 준다
             import traceback
             traceback.print_exc()
@@ -373,6 +470,7 @@ class MainWindow(QMainWindow):
                           "C언어기초 팀 프로젝트")
 
     def closeEvent(self, event) -> None:
+        self.live_listener.stop()
         self.runner.stop()
         self.runner.wait(3000)
         super().closeEvent(event)

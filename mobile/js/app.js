@@ -6,6 +6,8 @@
 //   3. 불 정보: 링크·문자(관제가 보냄) / 지도에서 연기 위치 찍기
 //   4. C 엔진(wildfire.wasm)을 휴대폰 안에서 실행 → 불 도착 시각, 내 대피 경로
 //   5. 시각이 흐르면 경보 단계를 다시 판정하고, 단계가 올라가면 진동·알림
+//   6. (12단계) 실시간 연동: 그 산의 경보 채널을 자동 구독 → 관제가 경보를 보내면 바로 계산·경고음.
+//      허락하면 내 위치·대피 상태를 관제(PC)로 보냄
 // ============================================================
 
 import { MapView } from './mapview.js';
@@ -16,6 +18,7 @@ import { encodeFire, decodeFire, windName } from './fireinfo.js';
 import { LEVELS, parseGrid, assessAlert, dangerTime, nightLevel, sampleAt, seasonOf, SEASON_NAMES, minutesText } from './status.js';
 import { parseAscInts, burnableCodes, nearestForest } from './fuel.js';
 import { startCompass, bearingDeg, routeTarget, turnDeg, turnText, directionName } from './compass.js';
+import { FireChannel, isClear, deviceId, sendLocation } from './realtime.js';
 
 const $ = (id) => document.getElementById(id);
 const app = {
@@ -38,7 +41,19 @@ const app = {
   walkHeading: null,   // 데모 걷기: 걸어가는 방향 (센서가 없는 PC 에서도 방향을 보여 줌)
   computing: false,
   pending: false,
+  walkStatus: null,    // 데모 걷기: 0 출발 전, 1 대피 중, 2 대피 완료
+  live: 'off',         // 경보 채널 상태: 'on' | 'connecting' | 'offline'
+  alertId: null,       // 마지막으로 받은 실시간 경보 번호
+  share: readSetting('share'),   // 내 위치 보내기: 'on' | 'off' | null(아직 안 물어봄)
+  lastShare: null,     // 마지막으로 보낸 위치 { at, x, y, st }
 };
+
+function readSetting(key) {
+  try { return localStorage.getItem(key); } catch (e) { return null; }
+}
+function writeSetting(key, value) {
+  try { localStorage.setItem(key, value); } catch (e) { /* 저장 못 해도 이번 실행 동안은 그대로 */ }
+}
 
 // ------------------------------------------------------------ 엔진 (Web Worker)
 const worker = new Worker(new URL('./engine_worker.js', import.meta.url), { type: 'module' });
@@ -109,6 +124,7 @@ async function loadMountain(id) {
   map.setMountain(meta, await terrainFor(season), app.graph);
   $('mountain').value = id;
   localStorage.setItem('mountain', id);
+  channel.open(id);                 // (12단계) 이 산의 산불 경보 채널 구독
   if (app.me && app.me.source === 'gps') applyGps(app.me.lat, app.me.lon, app.me.acc);
   else app.me = null;
   refresh();
@@ -159,6 +175,8 @@ function setMe(me) {
 }
 
 // ------------------------------------------------------------ 불 정보
+const DRILL_AFTER_MIN = 12 * 60;     // 발화가 이보다 오래전이면 지난 날짜의 훈련 상황으로 봄 (엔진 계산 기간보다 훨씬 김)
+
 function setFire(info) {
   const forest = nearestForest(app.fuel, app.burnable, info.cell.x, info.cell.y, 20);
   if (!forest) return toast('그 근처(600 m 안)에 탈 수 있는 숲이 없습니다. 숲을 찍어 주세요.');
@@ -168,6 +186,12 @@ function setFire(info) {
   info.cell = forest;
   info.receivedAt = Date.now();
   info.noticeMin = Math.max(0, (info.receivedAt - info.time.getTime()) / 60000);
+  if (info.noticeMin > DRILL_AFTER_MIN) {
+    // 지난 날짜의 불 (PC 가 시나리오 날짜로 보낸 훈련·시연): 그 날짜·시각에 막 난 불로 계산 (계절·해 지는 시각은 그 날짜 기준)
+    info.noticeMin = 0;
+    info.drill = true;
+    toast(`지난 날짜(${info.time.getMonth() + 1}월 ${info.time.getDate()}일)의 불이라 훈련 상황으로, 그 시각에 막 난 불로 계산합니다.`, 6000);
+  }
   app.fire = info;
   app.lastLevel = 0;
   compute();
@@ -217,6 +241,80 @@ async function exampleFire() {
     best = { cell: { x, y } };
   }
   return { cell: best.cell, time: new Date(Date.now() - 5 * 60000), weather: EXAMPLE_WEATHER, source: '예시: 봄철 건조·강풍' };
+}
+
+// ------------------------------------------------------------ 실시간 경보 받기 (12단계)
+const channel = new FireChannel(onChannelMessage, (state) => { app.live = state; showLive(); });
+
+function showLive() {
+  const chip = $('live');
+  const text = { on: '📡 경보 수신', connecting: '📡 연결 중', offline: '📡 끊김' }[app.live] || '';
+  chip.textContent = text;
+  chip.hidden = !text;
+  chip.classList.toggle('off', app.live !== 'on');
+  chip.title = app.live === 'on' ? '관제(소방서)가 보내는 산불 경보를 실시간으로 받고 있습니다' : '인터넷이 되면 경보를 다시 받습니다';
+}
+
+async function onChannelMessage(msg) {
+  if (isClear(msg.text)) {
+    if (!app.fire || app.fire.source !== '관제 실시간 경보') return;
+    app.fire = null;
+    app.result = null;
+    app.alertId = msg.id;
+    toast('✓ 관제가 산불 경보를 해제했습니다.', 6000);
+    shareLocation(true);
+    refresh();
+    return;
+  }
+  if (msg.id === app.alertId) return;
+  const info = decodeFire(msg.text);
+  if (!info || info.mountain !== app.meta.id) return;
+  const cell = latLonToCell(app.meta, info.lat, info.lon);
+  if (!insideMap(app.meta, cell)) return;
+  app.alertId = msg.id;
+  if (navigator.vibrate) navigator.vibrate([400, 150, 400]);
+  playAlarm(true);
+  toast(`📡 관제에서 산불 경보를 받았습니다 (${msg.time.getHours()}:${String(msg.time.getMinutes()).padStart(2, '0')} 발령). 대피 경로를 계산합니다.`, 6000);
+  setFire({ cell, time: info.time, weather: info.weather, source: '관제 실시간 경보' });
+  if (app.share === null) $('dlg-share').showModal();       // 처음 한 번만 위치 보내기를 물어봄
+}
+
+// ------------------------------------------------------------ 내 위치 보내기 (12단계, 허락했을 때만)
+// 상태: wait 대기(경보 없음) / evac 대피 중 / done 대피 완료 / stuck 안전한 길 없음(구조 필요)
+function shareStatus() {
+  if (!app.fire) return 'wait';
+  if (app.walkStatus === 2) return 'done';
+  if (app.result && app.result.hiker && !app.result.hiker.route.found) return 'stuck';
+  return 'evac';
+}
+
+/** 1초마다: 6초 넘게 지났고 움직였거나 상태가 바뀌었으면, 아니면 1분마다 한 번 보낸다 */
+function shareLocation(force = false) {
+  if (app.share !== 'on' || !app.me || !app.meta || !navigator.onLine) return;
+  const st = shareStatus();
+  const now = Date.now();
+  const last = app.lastShare;
+  const moved = !last || Math.hypot(last.x - app.me.x, last.y - app.me.y) >= 1;
+  const due = force || !last || last.st !== st || (now - last.at >= 6000 && moved) || now - last.at >= 60000;
+  if (!due) return;
+  const ll = cellToLatLon(app.meta, app.me.x, app.me.y);
+  const route = app.result && app.result.hiker ? app.result.hiker.route : null;
+  const report = {
+    v: 1, id: deviceId(), n: +$('set-people').value || 1, sp: +$('set-speed').value || 3.5,
+    lat: +ll.lat.toFixed(5), lon: +ll.lon.toFixed(5), acc: Math.round(app.me.acc || 0), st,
+    src: app.me.source === 'gps' ? 'gps' : 'demo',
+  };
+  if (route && route.found && st === 'evac') { report.exit = route.exit_name; report.eta = Math.round(route.travel_time_min); }
+  app.lastShare = { at: now, x: app.me.x, y: app.me.y, st };
+  sendLocation(app.meta.id, report);
+}
+
+function setShare(on) {
+  app.share = on ? 'on' : 'off';
+  writeSetting('share', app.share);
+  $('set-share').checked = on;
+  if (on) { app.lastShare = null; shareLocation(true); }
+  toast(on ? `📡 내 위치를 관제로 보냅니다 (📱${deviceId()}, 이름·전화번호는 보내지 않음)` : '내 위치 보내기를 껐습니다.');
 }
 
 // ------------------------------------------------------------ 계산 (휴대폰 안의 C 엔진)
@@ -308,6 +406,7 @@ function refresh() {
       walkStatus = p.status;
     }
   }
+  app.walkStatus = walkStatus;
   map.update({
     arrival: res ? res.arrival : null, burnout: res ? res.burnout : null, t: res ? Math.floor(t) : null,
     route: res ? res.route : null, fire: app.fire ? app.fire.cell : null, me: app.me, heading: shownHeading(),
@@ -506,13 +605,17 @@ function bindUi() {
     toast(p === 'granted' ? '경보 알림과 경고음을 켰습니다.' : '알림이 꺼져 있습니다. 경고음·진동과 화면 경보로 알려 드립니다.');
   };
   $('set-offline').onclick = () => saveOffline();
+  $('set-share').checked = app.share === 'on';
+  $('set-share').onchange = (e) => setShare(e.target.checked);
+  $('share-yes').onclick = () => { $('dlg-share').close(); setShare(true); };
+  $('share-no').onclick = () => { $('dlg-share').close(); setShare(false); };
   $('set-speed').onchange = () => compute();
   $('set-people').onchange = () => compute();
 
   window.addEventListener('hashchange', () => applyFireLink(location.hash));
   const net = () => { $('net').textContent = navigator.onLine ? '온라인' : '오프라인 ✓'; $('net').classList.toggle('off', !navigator.onLine); };
-  window.addEventListener('online', net);
-  window.addEventListener('offline', net);
+  window.addEventListener('online', () => { net(); channel.reconnect(); });
+  window.addEventListener('offline', () => { net(); app.live = 'offline'; showLive(); });
   net();
 }
 
@@ -548,6 +651,7 @@ async function main() {
   await loadMountain(list.some((m) => m.id === first) ? first : list[0].id);
   if (linked) await applyFireLink(location.hash);
   setInterval(refresh, 250);      // 1초에 4번: 빠른 배속(×600)에서도 불이 부드럽게 번지게
+  setInterval(() => shareLocation(), 1000);
 }
 
 main().catch((e) => toast(`시작 실패: ${e.message}`, 10000));

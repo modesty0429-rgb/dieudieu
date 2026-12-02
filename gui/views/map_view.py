@@ -109,7 +109,11 @@ class MapView(QWidget):
         self.ignition_item = pg.ScatterPlotItem(size=20, symbol="star", pen=pg.mkPen("w", width=1),
                                                 brush=pg.mkBrush(*theme.IGNITION_COLOR))
         self.ignition_item.setZValue(50)
-        for item in (self.node_item, self.hiker_item, self.ignition_item):
+        # (12단계) 등산객 휴대폰이 실시간으로 보낸 위치 (원, 테두리 하늘색)
+        self.live_item = pg.ScatterPlotItem(size=12, symbol="o", pen=pg.mkPen(80, 200, 255, width=2.5))
+        self.live_item.setZValue(45)
+        self._live_labels: list[pg.TextItem] = []
+        for item in (self.node_item, self.hiker_item, self.live_item, self.ignition_item):
             self.plot.addItem(item)
 
         scene = self.plot.scene()
@@ -499,8 +503,23 @@ class MapView(QWidget):
     def _update_hiker_visibility(self) -> None:
         visible = self.check_hikers.isChecked()
         self.hiker_item.setVisible(visible)
-        for label in self._hiker_labels:
+        self.live_item.setVisible(visible)
+        for label in self._hiker_labels + self._live_labels:
             label.setVisible(visible)
+
+    def set_live_hikers(self, spots: list[tuple[float, float, str, str]]) -> None:
+        """(12단계) 휴대폰이 보낸 등산객 위치: (x, y, 이름표, 상태 색) 목록. 빈 목록이면 지움"""
+        for label in self._live_labels:
+            self.plot.removeItem(label)
+        self._live_labels.clear()
+        self.live_item.setData([{"pos": (x + 0.5, y + 0.5), "brush": pg.mkBrush(color)} for x, y, _t, color in spots])
+        for x, y, text, _color in spots:
+            label = pg.TextItem(text, color=(160, 225, 255), anchor=(-0.1, 1.2))
+            label.setPos(x + 0.5, y + 0.5)
+            label.setZValue(46)
+            self.plot.addItem(label)
+            self._live_labels.append(label)
+        self._update_hiker_visibility()
 
     def _update_route_visibility(self) -> None:
         for item in self._route_items.values():

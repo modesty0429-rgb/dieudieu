@@ -16,6 +16,7 @@
   <header class="top">
     <select id="mountain" aria-label="산 고르기"></select>
     <div class="top-right">
+      <span id="live" class="chip" hidden></span>
       <span id="clock" class="chip">--:--</span>
       <span id="net" class="chip">온라인</span>
     </div>
@@ -55,7 +56,7 @@
   <dialog id="dlg-fire">
     <form method="dialog">
       <h2>🔥 불 정보 받기</h2>
-      <p class="dim">관제(PC 프로그램)나 문자로 받은 링크를 붙여 넣거나, 연기가 보이는 곳을 지도에서 찍으세요. 받은 뒤 계산은 인터넷 없이 휴대폰에서 합니다.</p>
+      <p class="dim">관제(소방서 PC)가 보내는 산불 경보는 이 산 지도를 열어 두면 자동으로 받습니다(📡). 인터넷 알림이 안 될 때는 문자로 받은 링크를 붙여 넣거나, 연기가 보이는 곳을 지도에서 찍으세요. 받은 뒤 계산은 인터넷 없이 휴대폰에서 합니다.</p>
       <label>받은 링크·문자
         <textarea id="fire-text" rows="3" placeholder="https://…/mobile/#m=bukhansan&amp;fire=37.645,126.960&amp;t=…"></textarea>
       </label>
@@ -111,6 +112,7 @@
         <label>걷는 속도 (평지 km/h)<input type="number" id="set-speed" value="3.5" min="1" max="8" step="0.5"></label>
         <label>일행 인원<input type="number" id="set-people" value="2" min="1" max="50"></label>
       </div>
+      <label class="check"><input type="checkbox" id="set-share"> 📡 내 위치·대피 상태를 관제(소방서)에 보내기</label>
       <div class="col">
         <button type="button" id="set-notify">🔔 경보 알림·경고음 켜기</button>
         <button type="button" id="set-offline">⬇ 이 산 오프라인 저장</button>
@@ -124,6 +126,20 @@
           교육용 시뮬레이션이므로 실제 재난 때는 반드시 공식 안내(재난문자·119)를 따르세요.</p>
       </details>
       <div class="row end"><button value="close">닫기</button></div>
+    </form>
+  </dialog>
+
+  <!-- 위치 보내기 허락 (12단계: 경보를 처음 받았을 때 한 번 물어봄) -->
+  <dialog id="dlg-share">
+    <form method="dialog">
+      <h2>📡 내 위치를 관제에 보낼까요?</h2>
+      <p>산불 경보를 받았습니다. 내 위치와 대피 상태(인원, 대피 중·완료·구조 필요)를 관제(소방서)에 보내면
+        누가 어디에 남아 있는지 알 수 있어 구조와 대피 관리에 도움이 됩니다.</p>
+      <p class="dim">이름·전화번호는 보내지 않고 휴대폰마다 정한 짧은 번호만 보냅니다. ⚙ 설정에서 언제든 끌 수 있습니다.</p>
+      <div class="row end">
+        <button type="button" id="share-no">보내지 않기</button>
+        <button type="button" id="share-yes">보내기</button>
+      </div>
     </form>
   </dialog>
 
