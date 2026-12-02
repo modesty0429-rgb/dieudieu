@@ -757,3 +757,11 @@
   휴대폰은 화면을 한 번 눌러야 소리를 낼 수 있어 첫 터치 때 준비. "🔔 경보 알림·경고음 켜기" 버튼을 누르면 미리 한 번 울림
 - 앱 저장 버전 v4, WebAssembly 엔진 다시 빌드
 - 자동 테스트 3개 추가 (설악산: 연기 무시 시 연기 속 보행 있음, 연기 가중치로 줄어듦, 대신 시간은 조금 늘어남) → 88개
+
+## README 최신화 (feature/readme-update, 2026-12-02)
+- `README.md`: 줄 수(C 약 10,100 · Python 약 9,400 · JavaScript 약 1,600), 실제 산 6곳, 폴더 구조(`mobile/`, `data/mountains/`, 실행.bat·make_app.bat), 준비물 패키지 목록,
+  build.bat 이 Visual Studio 를 스스로 찾는다는 설명과 "cl.exe 를 찾을 수 없습니다" 해결법, 전원 하산·연기 회피 대피, 헬기 살수 계획표, 과거 관측(ASOS), ↺ 초기화,
+  휴대폰 나침반·경고음, 자동 테스트 88개, 산별 등산로 길이(현재 자료 기준)로 고침. 가상 산 시절 설명과 예시 경로를 지움
+- `docs/images/`: `gui_map_evacuation.png`, `gui_suppression.png`, `gui_night.png`, `gui_stats.png` 를 지금 화면(북한산·한라산)으로 다시 찍음.
+  가상 산 시절 그림(`gui_sunset`, `gui_seasons`, `gui_spring`, `gui_winter`, `gui_hiker_teams`)은 README 에서 뺌
+- `docs/LINE_COUNT.md` 갱신
