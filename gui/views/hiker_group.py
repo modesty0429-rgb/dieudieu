@@ -6,6 +6,9 @@
   - 위치: 등산로 노드(정상·갈림길 등)를 목록에서 고르거나,
           "📍 지도에서 위치 찍기"를 누른 뒤 지도의 등산로를 클릭
 
+  - (12단계) "📡 휴대폰 실시간 위치 받기": 등산객 휴대폰이 보낸 위치를 지도에 보여 주고,
+          "받은 위치로 팀 바꾸기"로 실제 등산객 위치를 대피 계산에 쓴다
+
 바뀔 때마다 teams_changed 를 보내 지도 미리보기가 바로 바뀐다.
 실행할 때는 apply() 가 등산로·등산객 파일을 새로 써서 시나리오에 연결한다.
 """
@@ -32,6 +35,8 @@ CUSTOM = -1          # 위치 목록에서 "지도에서 찍은 곳"
 class HikerGroup(QGroupBox):
     teams_changed = Signal()           # 팀 설정이 바뀜 → 지도 미리보기 갱신
     pick_mode_changed = Signal(bool)   # 지도에서 위치 찍기 모드 켜짐/꺼짐
+    live_toggled = Signal(bool)        # (12단계) 휴대폰 실시간 위치 받기 켜짐/꺼짐
+    live_import_requested = Signal()   # (12단계) 받은 휴대폰 위치로 팀 바꾸기
 
     COLUMNS = ("팀 이름", "인원", "km/h", "위치")
 
@@ -78,11 +83,31 @@ class HikerGroup(QGroupBox):
         self.hint.setObjectName("dim")
         self.hint.setWordWrap(True)
 
+        # (12단계) 등산객 휴대폰이 보낸 실시간 위치
+        self.live_button = QPushButton("📡 휴대폰 실시간 위치 받기")
+        self.live_button.setCheckable(True)
+        self.live_button.setToolTip("등산객 앱이 보내는 위치·대피 상태를 받아 지도에 📱로 표시합니다.\n"
+                                    "(등산객이 앱에서 위치 보내기를 허락한 경우만. 휴대폰으로 경보를 보내면 자동으로 켜짐)")
+        self.live_button.toggled.connect(self.live_toggled)
+        self.live_import = QPushButton("받은 위치로 팀 바꾸기")
+        self.live_import.setToolTip("받은 휴대폰 위치(가장 가까운 등산로)를 등산객 팀으로 써서 대피를 계산합니다")
+        self.live_import.setEnabled(False)
+        self.live_import.clicked.connect(self.live_import_requested)
+        self.live_label = QLabel("")
+        self.live_label.setObjectName("dim")
+        self.live_label.setWordWrap(True)
+        self.live_label.setVisible(False)
+        live_row = QHBoxLayout()
+        live_row.addWidget(self.live_button, 1)
+        live_row.addWidget(self.live_import)
+
         layout = QVBoxLayout(self)
         layout.addLayout(top)
         layout.addWidget(self.table)
         layout.addWidget(self.pick_button)
         layout.addWidget(self.hint)
+        layout.addLayout(live_row)
+        layout.addWidget(self.live_label)
 
     # ------------------------------------------------------------------
     # 불러오기 / 되돌리기
@@ -99,6 +124,21 @@ class HikerGroup(QGroupBox):
         self.teams = [hs.copy_team(t) for t in self.default_teams]
         self._refill()
         self.teams_changed.emit()
+
+    def set_teams(self, teams: list[hs.TeamSpec]) -> None:
+        """(12단계) 받은 휴대폰 위치로 만든 팀으로 바꾼다"""
+        if not teams:
+            return
+        self.teams = [hs.copy_team(t) for t in teams]
+        self.pick_button.setChecked(False)
+        self._refill()
+        self.teams_changed.emit()
+
+    def set_live_summary(self, text: str, can_import: bool) -> None:
+        """(12단계) 받은 휴대폰 수·상태 안내"""
+        self.live_label.setText(text)
+        self.live_label.setVisible(bool(text))
+        self.live_import.setEnabled(can_import)
 
     def is_default(self) -> bool:
         return self.teams == self.default_teams

@@ -729,6 +729,97 @@ def test_weather_season(tmp: Path) -> None:
     app.processEvents()
 
 
+def test_realtime(tmp: Path) -> None:
+    """(12단계) 실시간 연동: 가짜 ntfy 서버로 PC 경보 보내기 → 휴대폰 위치 받기 → 그 위치로 대피 계산"""
+    print("\n[실시간 연동] 경보 채널·등산객 위치 (가짜 ntfy 서버)")
+    import json
+    import os
+    import socket
+    from datetime import datetime
+    sys.path.insert(0, str(PROJECT_ROOT / "tools"))
+    import fake_ntfy
+    from services import mobile_link, mountain_builder, realtime
+    from services import hiker_setup as hs
+    from services.scenario_writer import ScenarioOverrides, write_scenario
+    from services.result_loader import load_scenario_preview
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    server = fake_ntfy.serve(port)
+    saved = realtime.NTFY_SERVER
+    realtime.NTFY_SERVER = f"http://127.0.0.1:{port}"
+    try:
+        # 1) PC → 휴대폰: 경보 글 = 링크와 같은 글
+        message = mobile_link.build_message(SCENARIOS / "mountain_bukhansan.ini", 98, 142,
+                                            datetime(2026, 4, 5, 13, 0), (6, 270, 25, 18))
+        sent = realtime.publish(realtime.fire_topic("bukhansan"), message.query(), "산불 경보: 13:00 발화", 5, "fire")
+        stream = realtime.read_stream(realtime.fire_topic("bukhansan"), "all", timeout_sec=5)
+        got = next(stream)
+        stream.close()
+        check("경보 보내기 → 같은 채널에서 받음 (한글 제목 포함)", got.id == sent.get("id") and got.text == message.query())
+        check("경보 해제 글", realtime.clear_body("bukhansan") == "m=bukhansan&clear=1")
+
+        # 2) 휴대폰 → PC: 위치 (등산로 위 2대, 대피 완료 1대, 엉터리 글 1개)
+        mountain = mountain_builder.find_mountain("bukhansan")
+        preview = load_scenario_preview(SCENARIOS / "mountain_bukhansan.ini")
+        trail_node = next(n for n in preview.nodes if n.kind == "JUNCTION")
+        edge = preview.edges[len(preview.edges) // 2]
+        mid = edge.points[len(edge.points) // 2]
+        spots = [("a1b2", trail_node.x, trail_node.y, "evac", 3), ("c3d4", mid[0] + 1, mid[1], "stuck", 2),
+                 ("e5f6", trail_node.x, trail_node.y, "done", 1)]
+        topic = realtime.hiker_topic("bukhansan")
+        for device, x, y, status, people in spots:
+            lat, lon = mobile_link.cell_to_latlon(mountain, x, y)
+            realtime.publish(topic, json.dumps({"v": 1, "id": device, "n": people, "sp": 3, "lat": lat, "lon": lon,
+                                                "acc": 8, "st": status, "src": "demo"}))
+        realtime.publish(topic, "아무 글")
+
+        from PySide6.QtCore import QEventLoop, QTimer
+        from PySide6.QtWidgets import QApplication
+        from services.realtime_listener import HikerListener
+        app = QApplication.instance() or QApplication([])
+        listener = HikerListener()
+        reports = []
+        loop = QEventLoop()
+        listener.report_received.connect(lambda r: (reports.append(r), len(reports) >= 3 and loop.quit()))
+        QTimer.singleShot(8000, loop.quit)
+        listener.start("bukhansan")
+        loop.exec()
+        listener.stop()
+        app.processEvents()
+        latest = realtime.latest_reports(reports)
+        check("PC 가 휴대폰 위치 3대를 받음 (엉터리 글은 버림)", len(latest) == 3 and
+              {r.status for r in latest} == {"evac", "stuck", "done"}, str([(r.device, r.status) for r in reports]))
+        cell = realtime.report_cell("bukhansan", next(r for r in latest if r.device == "a1b2"))
+        check("위경도 → 지도 칸이 보낸 칸과 같음", round(cell[0]) == trail_node.x and round(cell[1]) == trail_node.y, str(cell))
+
+        # 3) 받은 위치 → 등산객 팀 → C 엔진 대피 계산
+        teams, skipped = realtime.reports_to_teams("bukhansan", latest, preview.nodes, preview.edges,
+                                                   (preview.width, preview.height))
+        check("받은 위치 → 팀 2개 (대피 완료 1대는 뺌)", [t.name for t in teams] == ["폰a1b2", "폰c3d4"]
+              and len(skipped) == 1 and teams[1].node_id is None, f"{teams} {skipped}")
+        nodes, edges, hikers = hs.build_layout(preview.nodes, preview.edges, teams)
+        trail_file, hiker_file = tmp / "live_trails.txt", tmp / "live_hikers.txt"
+        hs.write_trail_file(trail_file, nodes, edges)
+        hs.write_hiker_file(hiker_file, hikers)
+        o = ScenarioOverrides()
+        o.set("trails", "trail_file", trail_file.as_posix())
+        o.set("trails", "hiker_file", hiker_file.as_posix())
+        scenario = write_scenario(SCENARIOS / "mountain_bukhansan.ini", o, "_test_live_hikers")
+        try:
+            code, out = run_engine(scenario, "evac", tmp / "live_hikers")
+        finally:
+            scenario.unlink()
+        evac = json.loads((tmp / "live_hikers" / "evacuation.json").read_text(encoding="utf-8")) if code == 0 else {}
+        names = [h.get("name") for h in evac.get("hikers", [])]
+        check("휴대폰 위치로 만든 팀의 대피 경로를 C 엔진이 계산", code == 0 and names == ["폰a1b2", "폰c3d4"]
+              and all(h["route"]["found"] for h in evac["hikers"]), out[-300:])
+    finally:
+        realtime.NTFY_SERVER = saved
+        server.shutdown()
+
+
 def test_smoke(tmp: Path) -> None:
     """연기: 설악산에서 연기 가중치를 1(연기 무시)로 두면 연기 속을 걷고, 기본값(3)이면 연기 적은 길로 돌아간다"""
     import json
@@ -780,6 +871,7 @@ def main() -> int:
         test_real_mountains(tmp)
         test_past_weather(tmp)
         test_weather_season(tmp)
+        test_realtime(tmp)
 
     failed = [name for name, ok, _ in results if not ok]
     print(f"\n결과: {len(results) - len(failed)}/{len(results)} 통과")
