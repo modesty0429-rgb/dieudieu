@@ -24,8 +24,8 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFormLayout, 
                                QLabel, QPushButton, QRadioButton, QScrollArea, QSlider, QSpinBox,
                                QVBoxLayout, QWidget)
 
-from services import app_config, mountain_builder
-from services.result_loader import parse_datetime, season_from_ini
+from services import app_config, mountain_builder, season_render
+from services.result_loader import parse_datetime, season_from_ini, season_from_month
 from views.hiker_group import HikerGroup
 from services.scenario_writer import ScenarioOverrides, SeasonPreset, load_season_presets, read_ini
 from views.daylight_group import DaylightGroup
@@ -167,7 +167,7 @@ class ScenarioPanel(QScrollArea):
         self.weather_mode_group.addButton(self.weather_season_radio)
         self.weather_mode_group.addButton(self.weather_fixed_radio)
         self.weather_file_radio.setChecked(True)
-        self.weather_mode_group.buttonToggled.connect(lambda *_: self._update_weather_enabled())
+        self.weather_mode_group.buttonToggled.connect(lambda *_: self._on_weather_mode_changed())
         layout.addWidget(self.weather_file_radio)
         layout.addWidget(self.weather_season_radio)
         layout.addWidget(self.weather_fixed_radio)
@@ -390,6 +390,8 @@ class ScenarioPanel(QScrollArea):
             o.set("moisture", "initial_dead_moisture_pct", preset.initial_dead_moisture_pct)
             o.set("season", "season", preset.key)                 # (9단계) 계절 날씨·눈·지도 색
             o.set("season", "snow_line_m", self.snow_line_for(preset))
+        elif self._uses_weather_override():
+            o.set("season", "season", "auto")                    # 기상청 자료 시작 날짜의 달로 계절 (지도 색·겨울 눈)
         return o
 
     # ------------------------------------------------------------------
@@ -435,12 +437,8 @@ class ScenarioPanel(QScrollArea):
         """
         preset = self._current_preset()
         if preset is None:
-            self.season_note.setText("")
             self.daylight_group.set_date(None)
-            ini = read_ini(self.current_scenario())
-            start = parse_datetime(ini.get("time", "start_datetime", fallback=""))
-            season, snow = season_from_ini(ini, start)
-            self.season_preview_changed.emit(season, snow)
+            self._emit_scenario_season()
             return
         line = self.snow_line_for(preset)
         snow = f", 이 산은 해발 {line:g} m 이상 눈" if line > 0 else ""
@@ -456,6 +454,43 @@ class ScenarioPanel(QScrollArea):
             self.daylight_group.set_date(preset.date)
         self.season_preview_changed.emit(preset.key, line)
 
+    def _uses_weather_override(self) -> bool:
+        return self.weather_override is not None and self.weather_file_radio.isChecked()
+
+    def _weather_season(self) -> tuple[str | None, float]:
+        """
+        불러온 기상청 자료를 쓸 때의 계절: 자료 시작 날짜의 달로 정한다. (C 엔진 season = auto 와 같은 규칙)
+        겨울이면 이 산의 눈 경계(winter_snow_line_m) 위는 눈 → 지도에 눈, 불도 넘어가지 못함
+        """
+        start = parse_datetime(self.weather_override[1]) if self.weather_override else None
+        if start is None:
+            return None, 0.0
+        season = season_from_month(start.month)
+        ini = read_ini(self.current_scenario())
+        snow = ini.getfloat("season", "winter_snow_line_m", fallback=600.0) if season == "winter" else 0.0
+        return season, snow
+
+    def _emit_scenario_season(self) -> None:
+        """계절을 따로 고르지 않았을 때 지도 계절: 기상청 자료면 그 날짜, 아니면 시나리오 파일 값"""
+        if self._uses_weather_override():
+            season, snow = self._weather_season()
+            if season is not None:
+                month = parse_datetime(self.weather_override[1]).month
+                line = f", 해발 {snow:g} m 이상 눈" if snow > 0 else ""
+                self.season_note.setText(f"기상청 자료 시작이 {month}월 → {season_render.SEASON_ICONS[season]} "
+                                         f"{season_render.SEASON_LABELS[season]} 지도{line}")
+        else:
+            self.season_note.setText("")
+            ini = read_ini(self.current_scenario())
+            start = parse_datetime(ini.get("time", "start_datetime", fallback=""))
+            season, snow = season_from_ini(ini, start)
+        self.season_preview_changed.emit(season, snow)
+
+    def _on_weather_mode_changed(self) -> None:
+        self._update_weather_enabled()
+        if self._current_preset() is None:          # 계절을 직접 골랐으면 그 계절 그대로
+            self._emit_scenario_season()
+
     def _open_weather_dialog(self) -> None:
         mid = mountain_builder.scenario_mountain_id(self.current_scenario())
         info = mountain_builder.read_info(mid) if mid else {}
@@ -470,12 +505,15 @@ class ScenarioPanel(QScrollArea):
         if override is None:
             self.weather_file_label.setText("")
             self._update_weather_enabled()
+            if self._current_preset() is None:
+                self._emit_scenario_season()
             return
         path, start = override
         self.weather_file_label.setText(f"사용할 기상 파일: {path.name} (시작 {start})")
         self.season_combo.setCurrentIndex(0)
         self.weather_file_radio.setChecked(True)
         self._update_weather_enabled()
+        self._emit_scenario_season()               # 지도 색을 기상청 자료 날짜의 계절로 (꽃·단풍·눈)
 
     def _update_weather_enabled(self) -> None:
         """고른 기상 방식에 필요한 것만 보여 준다: 직접 입력 → 값 슬라이더, 기상 파일 → 불러온 파일 이름"""

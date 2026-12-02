@@ -692,6 +692,43 @@ def test_past_weather(tmp: Path) -> None:
           out[-300:])
 
 
+def test_weather_season(tmp: Path) -> None:
+    """기상청 자료를 불러오면 그 날짜의 계절로 지도 색(꽃·단풍·눈)과 겨울 눈 계산"""
+    print("\n[기상청 자료의 계절] 자료 시작 날짜 → 계절")
+    import json
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    from views.scenario_panel import ScenarioPanel
+    from services.scenario_writer import write_scenario
+
+    app = QApplication.instance() or QApplication([])
+    sample = (PROJECT_ROOT / "data" / "weather" / "sample_spring_dry.csv").read_text(encoding="utf-8")
+    for month, expected in (("01", "winter"), ("10", "autumn")):
+        csv = tmp / f"kma_{month}.csv"
+        csv.write_text(sample.replace("2026-04-05", f"2025-{month}-05").replace("2026-04-06", f"2025-{month}-06"),
+                       encoding="utf-8")
+        panel = ScenarioPanel()
+        seen = []
+        panel.season_preview_changed.connect(lambda season, snow: seen.append((season, snow)))
+        panel.set_weather_override((csv, f"2025-{month}-05 13:00"))
+        check(f"{month}월 자료 → 지도 {expected}", bool(seen) and seen[-1][0] == expected
+              and (seen[-1][1] > 0) == (expected == "winter"), str(seen))
+        overrides = panel.build_overrides()
+        name = f"_test_kma_season_{month}"
+        scenario = write_scenario(panel.current_scenario(), overrides, name)
+        try:
+            code, out = run_engine(scenario, "run", tmp / name)
+        finally:
+            scenario.unlink()
+        summary = json.loads((tmp / name / "summary.json").read_text(encoding="utf-8")) if code == 0 else {}
+        season = summary.get("season") or {}
+        check(f"{month}월 자료 → 엔진 계절 {expected}", season.get("key") == expected
+              and (season.get("snow_line_m", 0) > 0) == (expected == "winter"), out[-300:])
+        panel.deleteLater()
+    app.processEvents()
+
+
 def test_smoke(tmp: Path) -> None:
     """연기: 설악산에서 연기 가중치를 1(연기 무시)로 두면 연기 속을 걷고, 기본값(3)이면 연기 적은 길로 돌아간다"""
     import json
@@ -742,6 +779,7 @@ def main() -> int:
         test_python_helpers(tmp)
         test_real_mountains(tmp)
         test_past_weather(tmp)
+        test_weather_season(tmp)
 
     failed = [name for name, ok, _ in results if not ok]
     print(f"\n결과: {len(results) - len(failed)}/{len(results)} 통과")
