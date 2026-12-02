@@ -167,12 +167,15 @@ class ScenarioPanel(QScrollArea):
         self.weather_mode_group.addButton(self.weather_season_radio)
         self.weather_mode_group.addButton(self.weather_fixed_radio)
         self.weather_file_radio.setChecked(True)
-        self.weather_fixed_radio.toggled.connect(self._update_weather_enabled)
+        self.weather_mode_group.buttonToggled.connect(lambda *_: self._update_weather_enabled())
         layout.addWidget(self.weather_file_radio)
         layout.addWidget(self.weather_season_radio)
         layout.addWidget(self.weather_fixed_radio)
 
-        form = QFormLayout()
+        # 직접 입력 값은 "직접 입력"을 골랐을 때만 펼친다 (다른 방식에서는 쓰지 않는 값이라 헷갈림)
+        self.fixed_weather_box = QWidget()
+        form = QFormLayout(self.fixed_weather_box)
+        form.setContentsMargins(0, 0, 0, 0)
         self.wind_speed = LabeledSlider(0, 20, 6, scale=2, formatter=lambda v: f"{v:.1f} m/s")
         self.wind_dir = LabeledSlider(0, 359, 270,
                                       formatter=lambda v: f"{wind_direction_name(v)} {v:.0f}°")
@@ -182,7 +185,7 @@ class ScenarioPanel(QScrollArea):
         form.addRow("풍향", self.wind_dir)
         form.addRow("습도", self.humidity)
         form.addRow("기온", self.temperature)
-        layout.addLayout(form)
+        layout.addWidget(self.fixed_weather_box)
 
         self.weather_file_label = QLabel("")
         self.weather_file_label.setObjectName("dim")
@@ -466,16 +469,19 @@ class ScenarioPanel(QScrollArea):
         self.daylight_group.set_start_locked(override[1] if override is not None else None)
         if override is None:
             self.weather_file_label.setText("")
+            self._update_weather_enabled()
             return
         path, start = override
         self.weather_file_label.setText(f"사용할 기상 파일: {path.name} (시작 {start})")
         self.season_combo.setCurrentIndex(0)
         self.weather_file_radio.setChecked(True)
+        self._update_weather_enabled()
 
     def _update_weather_enabled(self) -> None:
-        enabled = self.weather_fixed_radio.isChecked()
-        for widget in (self.wind_speed, self.wind_dir, self.humidity, self.temperature):
-            widget.setEnabled(enabled)
+        """고른 기상 방식에 필요한 것만 보여 준다: 직접 입력 → 값 슬라이더, 기상 파일 → 불러온 파일 이름"""
+        self.fixed_weather_box.setVisible(self.weather_fixed_radio.isChecked())
+        self.weather_file_label.setVisible(self.weather_file_radio.isChecked()
+                                           and bool(self.weather_file_label.text()))
 
     def _emit_ignition(self) -> None:
         self.ignition_changed.emit(self.ignition_x.value(), self.ignition_y.value())
