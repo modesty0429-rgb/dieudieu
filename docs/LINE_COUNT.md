@@ -1,12 +1,12 @@
 # 줄 수 현황 (LINE_COUNT)
 
-> `python tools/count_lines.py` 로 자동 생성 — 2026-12-01
+> `python tools/count_lines.py` 로 자동 생성 — 2026-12-02
 
 | 언어 | 현재 | 목표 | 진행률 |
 |---|---:|---:|---:|
 | C | 10121 | 약 8,000 | 127% |
-| Python | 8633 | 약 4,000 | 216% |
-| **합계** | **18754** | **약 12,000** | **156%** |
+| Python | 9449 | 약 4,000 | 236% |
+| **합계** | **19570** | **약 12,000** | **163%** |
 
 ## C
 
@@ -104,8 +104,12 @@
 | `gui/views/stats_view.py` | 226 | 181 | 18 | 27 |
 | `gui/views/suppression_view.py` | 332 | 275 | 20 | 37 |
 | `gui/views/weather_dialog.py` | 246 | 205 | 16 | 25 |
+| `tools/_wasi-sdk/wasi-sdk-24.0-x86_64-linux/share/clang/clang-format-diff.py` | 193 | 146 | 31 | 16 |
+| `tools/_wasi-sdk/wasi-sdk-24.0-x86_64-linux/share/clang/clang-format-sublime.py` | 73 | 49 | 19 | 5 |
+| `tools/_wasi-sdk/wasi-sdk-24.0-x86_64-linux/share/clang/clang-format.py` | 168 | 95 | 58 | 15 |
+| `tools/_wasi-sdk/wasi-sdk-24.0-x86_64-linux/share/clang/clang-tidy-diff.py` | 382 | 241 | 96 | 45 |
 | `tools/build_mobile.py` | 84 | 59 | 10 | 15 |
 | `tools/count_lines.py` | 119 | 92 | 9 | 18 |
 | `tools/make_test_shp.py` | 112 | 80 | 10 | 22 |
 | `tools/run_tests.py` | 755 | 604 | 66 | 85 |
-| **합계** | **8633** | **6267** | **1134** | **1232** |
+| **합계** | **9449** | **6798** | **1338** | **1313** |
