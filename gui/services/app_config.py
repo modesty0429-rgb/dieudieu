@@ -8,6 +8,7 @@ C 엔진은 항상 c_core 폴더를 작업 폴더(cwd)로 실행하므로,
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -48,6 +49,19 @@ def engine_path() -> Path:
     if found:
         return max(found, key=lambda p: p.stat().st_mtime)
     return expected
+
+
+def engine_arg_path(path: Path) -> str:
+    """
+    엔진에 넘길 경로: 엔진 작업 폴더(c_core) 기준 상대 경로로 바꾼다.
+    C 엔진은 경로를 Windows 기본 문자 집합(ANSI)으로 받고 결과 경로도 그 글자로 출력한다.
+    폴더 이름에 한글 등(예: OneDrive\\문서)이 있으면 GUI 가 읽은 결과 경로가 깨지므로,
+    "..\\data\\scenarios\\gui_custom.ini" 처럼 영어로만 된 상대 경로를 쓴다. 드라이브가 다르면 그대로 둔다.
+    """
+    try:
+        return os.path.relpath(Path(path).resolve(), ENGINE_DIR.resolve())
+    except ValueError:
+        return str(Path(path).resolve())
 
 
 def resolve_engine_path(path_text: str) -> Path:

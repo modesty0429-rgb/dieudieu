@@ -127,7 +127,7 @@ class EngineRunner(QObject):
         if exe != app_config.expected_engine_path():
             self.line_received.emit(EngineLine("WARN", f"c_core/bin 에 엔진이 없어 다른 위치의 엔진을 사용합니다: {exe}"))
 
-        command = [str(exe), str(scenario_path.resolve()), "--mode", mode, *(extra_args or [])]
+        command = [str(exe), app_config.engine_arg_path(scenario_path), "--mode", mode, *(extra_args or [])]
         self.line_received.emit(EngineLine("GUI", "실행: " + " ".join(command)))
         self._result_path = ""
 

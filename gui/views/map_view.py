@@ -120,15 +120,26 @@ class MapView(QWidget):
         self.info_label.setObjectName("infoBar")
         self.legend_label = QLabel(self._legend_html())
         self.legend_label.setObjectName("dim")
+        # 긴 안내·범례 글이 지도 최소 너비를 키우지 않게 줄바꿈 (작은 노트북 화면에서 오른쪽 패널이 밀려나는 문제)
+        for label in (self.info_label, self.legend_label):
+            label.setWordWrap(True)
+            label.setMinimumWidth(1)
 
     def _build_controls(self) -> None:
         """레이어 켜기/끄기 체크박스"""
-        self.controls = QHBoxLayout()
-        self.controls.addWidget(QLabel("레이어:"))
+        # 체크박스 9개를 두 줄로 나눠 지도 최소 너비를 줄임 (작은 화면에서 오른쪽 패널이 밀려나지 않게)
+        self.controls = QVBoxLayout()
+        self.controls.setSpacing(2)
+        self._check_row = QHBoxLayout()
+        self.controls.addLayout(self._check_row)
+        self._check_row.addWidget(QLabel("레이어:"))
         self.check_fuel = self._add_check("연료 색", True, self._redraw_terrain)
         self.check_contour = self._add_check("등고선", True, self._update_contour_visibility)
         self.check_fire = self._add_check("불", True, self._redraw_fire)
         self.check_isochrone = self._add_check("도착 등시선(60분)", False, self._update_isochrone_visibility)
+        self._check_row.addStretch(1)
+        self._check_row = QHBoxLayout()
+        self.controls.addLayout(self._check_row)
         self.check_trails = self._add_check("등산로", True, self._update_trail_visibility)
         self.check_hikers = self._add_check("등산객", True, self._update_hiker_visibility)
         self.check_routes = self._add_check("대피 경로", True, self._update_route_visibility)
@@ -136,17 +147,18 @@ class MapView(QWidget):
         self.check_season = self._add_check("계절 색", True, self._redraw_terrain)
         self.season_label = QLabel("")          # (9단계) 지금 지도가 어느 계절인지
         self.season_label.setObjectName("dim")
-        self.controls.addWidget(self.season_label)
-        self.controls.addStretch(1)
+        self._check_row.addWidget(self.season_label)
+        self._check_row.addStretch(1)
         self.status_label = QLabel("")
         self.status_label.setObjectName("statusText")
+        self.status_label.setWordWrap(True)     # 피해·연소·낮밤 요약은 셋째 줄 (지도 최소 너비를 키우지 않게)
         self.controls.addWidget(self.status_label)
 
     def _add_check(self, text: str, checked: bool, slot) -> QCheckBox:
         box = QCheckBox(text)
         box.setChecked(checked)
         box.toggled.connect(lambda _checked: slot())
-        self.controls.addWidget(box)
+        self._check_row.addWidget(box)
         return box
 
     @staticmethod

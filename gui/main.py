@@ -42,8 +42,8 @@ def self_test(app: QApplication) -> int:
         window = MainWindow()                                   # 화면 모듈이 모두 들어 있는지
         window.close()
         out_dir = app_config.OUTPUT_DIR / "selftest"
-        command = [str(app_config.engine_path()), str(app_config.DEFAULT_SCENARIO), "--mode", "evac",
-                   "--out", str(out_dir)]
+        command = [str(app_config.engine_path()), app_config.engine_arg_path(app_config.DEFAULT_SCENARIO),
+                   "--mode", "evac", "--out", app_config.engine_arg_path(out_dir)]
         flags = subprocess.CREATE_NO_WINDOW if sys.platform.startswith("win") else 0
         done = subprocess.run(command, cwd=app_config.ENGINE_DIR, capture_output=True, text=True,
                               encoding="utf-8", errors="replace", timeout=300, creationflags=flags)

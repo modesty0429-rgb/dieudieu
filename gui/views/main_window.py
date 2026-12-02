@@ -19,8 +19,8 @@ from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QAction, QDesktopServices
-from PySide6.QtWidgets import (QDockWidget, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow,
+from PySide6.QtGui import QAction, QDesktopServices, QGuiApplication
+from PySide6.QtWidgets import (QDockWidget, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow, QSizePolicy,
                                QMessageBox, QProgressBar, QTabWidget, QVBoxLayout, QWidget)
 
 import theme
@@ -46,6 +46,9 @@ class EngineStatusBar(QFrame):
         self.setObjectName("infoBar")
         self.label = QLabel("대기 중")
         self.label.setObjectName("statusText")
+        # 긴 메시지(오류 경로 등)가 창 최소 너비를 키워 화면 밖으로 밀어내지 않게: 너비를 따르지 않고 잘라 보여 줌
+        self.label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.label.setMinimumWidth(1)          # 0 은 "지정 안 함"이라 글 길이가 최소 너비가 됨
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
         self.progress.setFixedWidth(220)
@@ -61,12 +64,14 @@ class EngineStatusBar(QFrame):
         color = theme.LOG_COLORS.get(line.tag, theme.TEXT)
         self.label.setStyleSheet(f"color: {color};")
         self.label.setText(f"[{line.tag}] {line.text}")
+        self.label.setToolTip(self.label.text())          # 잘린 부분은 마우스를 올려 전체 확인
         if line.percent >= 0:
             self.progress.setValue(line.percent)
 
     def show_message(self, text: str, color: str = theme.TEXT) -> None:
         self.label.setStyleSheet(f"color: {color};")
         self.label.setText(text)
+        self.label.setToolTip(text)
 
 
 class MainWindow(QMainWindow):
@@ -74,6 +79,10 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("산불 확산 예측 및 등산객 대피 안내 시스템")
         self.resize(1400, 900)
+        screen = QGuiApplication.primaryScreen()
+        if screen is not None:                   # 노트북처럼 화면이 작으면 화면 안에 맞춤
+            area = screen.availableGeometry()
+            self.resize(min(1400, area.width()), min(900, area.height()))
         self.result: SimulationResult | None = None
         self.preview = None                      # 실행 전 지도 (시나리오 파일에서 읽음)
         self.runner = EngineRunner(self)
@@ -129,7 +138,7 @@ class MainWindow(QMainWindow):
         evac_dock = QDockWidget("🚶 대피 안내", self)
         evac_dock.setWidget(self.evacuation_view)
         evac_dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable)
-        evac_dock.setMinimumWidth(500)
+        evac_dock.setMinimumWidth(380)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, evac_dock)
 
     def _build_menu(self) -> None:
@@ -322,6 +331,9 @@ class MainWindow(QMainWindow):
 
     def _on_engine_finished(self, code: int, result_path: str) -> None:
         self.panel.set_running(False)
+        expected = app_config.OUTPUT_DIR / app_config.GUI_SCENARIO_NAME / "summary.json"
+        if code == 0 and (not result_path or not Path(result_path).exists()) and expected.exists():
+            result_path = str(expected)       # 엔진이 알려 준 경로를 못 읽어도 GUI 가 정한 결과 폴더에서 찾음
         if code == 0 and result_path:
             self.status_bar.progress.setValue(100)
             before = (self.panel.ignition_x.value(), self.panel.ignition_y.value())
