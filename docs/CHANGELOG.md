@@ -765,3 +765,13 @@
 - `docs/images/`: `gui_map_evacuation.png`, `gui_suppression.png`, `gui_night.png`, `gui_stats.png` 를 지금 화면(북한산·한라산)으로 다시 찍음.
   가상 산 시절 그림(`gui_sunset`, `gui_seasons`, `gui_spring`, `gui_winter`, `gui_hiker_teams`)은 README 에서 뺌
 - `docs/LINE_COUNT.md` 갱신
+
+## build.bat: Visual Studio 찾기 보강 (fix/find-vs, 2026-12-02)
+- C++ 가 설치돼 있는데도 "cl.exe 를 찾을 수 없습니다"가 나오는 PC 대응
+  - vswhere 를 `Program Files (x86)` 폴더에서 따옴표 없이 실행 (경로의 괄호가 `for /f` 명령을 깨던 문제)
+  - vswhere 에 `-prerelease` 추가 (미리 보기 버전 Visual Studio 도 찾음)
+  - vswhere 가 아무것도 못 찾으면 `Program Files\Microsoft Visual Studio\<버전>\<종류>\VC\Auxiliary\Build\vcvars64.bat` 를 직접 찾음 (VS 2022·2026·Build Tools)
+  - `WF_VCVARS` 환경 변수로 vcvars64.bat 경로를 직접 지정할 수 있음
+  - vcvars64 가 작업 폴더를 바꾸지 않도록 `VSCMD_START_DIR` 지정 후 c_core 로 돌아옴
+  - 찾지 못했을 때 어디를 찾아봤는지와 직접 지정하는 방법을 출력
+- README 의 cl.exe 해결법에 `WF_VCVARS` 추가

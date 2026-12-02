@@ -41,6 +41,7 @@
 
 **"cl.exe 를 찾을 수 없습니다"가 나오면**: Visual Studio 2022 에 C++ 컴파일러가 없는 경우입니다.
 Visual Studio Installer → 수정 → **"C++를 사용한 데스크톱 개발"** 을 체크해 설치한 뒤 다시 실행하세요. (VS Code 는 Visual Studio 가 아닙니다)
+설치돼 있는데도 나오면 `vcvars64.bat` 위치를 찾아(예: `where /r "C:\Program Files" vcvars64.bat`) 명령 창에서 `set WF_VCVARS=그 경로` 를 입력한 뒤 같은 창에서 `실행.bat` 을 실행하세요.
 
 ---
 
