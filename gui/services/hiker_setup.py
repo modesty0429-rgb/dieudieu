@@ -216,6 +216,7 @@ def write_trail_file(path: Path, nodes: list[TrailNode], edges: list[TrailEdge])
         waypoints = e.points[1:-1]
         coords = " ".join(f"{x} {y}" for x, y in waypoints)
         lines.append(f"EDGE {e.start_id:3d} {e.end_id:3d} {len(waypoints)} {coords}".rstrip())
+    path.parent.mkdir(parents=True, exist_ok=True)      # data/trails 폴더가 없을 수 있음 (저장소·묶은 앱에는 빈 폴더가 없음)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -223,6 +224,7 @@ def write_hiker_file(path: Path, hikers: list[Hiker]) -> None:
     lines = ["# GUI가 만든 등산객 팀 목록 (팀 수·이름·인원·속도·위치)",
              "# HIKER 번호 이름 노드번호 평지보행속도(km/h) 인원"]
     lines += [f"HIKER {h.id} {h.name} {h.node_id} {h.speed_kmh:.1f} {h.people}" for h in hikers]
+    path.parent.mkdir(parents=True, exist_ok=True)      # data/trails 폴더가 없을 수 있음 (저장소·묶은 앱에는 빈 폴더가 없음)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
