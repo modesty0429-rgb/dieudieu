@@ -820,6 +820,19 @@ def test_realtime(tmp: Path) -> None:
         server.shutdown()
 
 
+def test_gui_files(tmp: Path) -> None:
+    """GUI 가 엔진에 넘길 파일을 쓸 때, 폴더가 없어도 만든다 (묶은 앱에는 data/trails 빈 폴더가 없음)"""
+    print("\n[GUI 파일] 팀을 바꾼 뒤 실행")
+    from services import hiker_setup as hs
+    from services.result_loader import load_scenario_preview
+    preview = load_scenario_preview(SCENARIOS / "mountain_bukhansan.ini")
+    folder = tmp / "no_such_folder" / "trails"
+    hs.write_trail_file(folder / "gui_trails.txt", preview.nodes, preview.edges)
+    hs.write_hiker_file(folder / "gui_hikers.txt", preview.hikers)
+    check("data/trails 폴더가 없어도 팀 파일을 씀 (전에는 실행 버튼이 아무 반응 없음)",
+          (folder / "gui_trails.txt").exists() and (folder / "gui_hikers.txt").exists())
+
+
 def test_smoke(tmp: Path) -> None:
     """연기: 설악산에서 연기 가중치를 1(연기 무시)로 두면 연기 속을 걷고, 기본값(3)이면 연기 적은 길로 돌아간다"""
     import json
@@ -872,6 +885,7 @@ def main() -> int:
         test_past_weather(tmp)
         test_weather_season(tmp)
         test_realtime(tmp)
+        test_gui_files(tmp)
 
     failed = [name for name, ok, _ in results if not ok]
     print(f"\n결과: {len(results) - len(failed)}/{len(results)} 통과")

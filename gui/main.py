@@ -62,12 +62,41 @@ def self_test(app: QApplication) -> int:
     return 0 if ok else 1
 
 
+def install_error_dialog() -> None:
+    """
+    예상하지 못한 오류가 나면 창으로 알리고 output/error.log 에 남긴다.
+    묶은 앱(exe)은 명령 창이 없어서, 이것이 없으면 버튼을 눌러도 "아무 반응 없음"으로만 보인다.
+    """
+    import traceback
+    from datetime import datetime
+
+    from PySide6.QtWidgets import QMessageBox
+
+    from services import app_config
+
+    def handle(kind, value, tb) -> None:
+        text = "".join(traceback.format_exception(kind, value, tb))
+        sys.__stderr__ and sys.__stderr__.write(text)
+        log = app_config.OUTPUT_DIR / "error.log"
+        try:
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with log.open("a", encoding="utf-8") as f:
+                f.write(f"\n[{datetime.now():%Y-%m-%d %H:%M:%S}]\n{text}")
+        except OSError:
+            pass
+        QMessageBox.critical(None, "오류", f"예상하지 못한 오류가 났습니다.\n\n{kind.__name__}: {value}\n\n"
+                             f"자세한 내용은 {log} 에 저장했습니다.")
+
+    sys.excepthook = handle
+
+
 def main() -> int:
     app = QApplication(sys.argv)
     if "--selftest" in sys.argv:
         return self_test(app)
     app.setApplicationName("Wildfire Simulator")
     theme.apply_theme(app)
+    install_error_dialog()
     window = MainWindow()
     window.show()
     return app.exec()
