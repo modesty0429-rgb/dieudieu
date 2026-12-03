@@ -4,7 +4,7 @@ rem ============================================================
 rem  실행.bat — 더블클릭하면 산불 확산 예측·대피 안내 시스템(PC 관제용)을 연다
 rem    1) Python 확인 → 2) 필요한 라이브러리 설치(처음 한 번) → 3) C 엔진 빌드(없거나 C 코드가 바뀌었을 때)
 rem    → 4) 프로그램 실행
-rem  필요한 것: Python 3.12, Visual Studio 2022 ("C++를 사용한 데스크톱 개발")
+rem  필요한 것: Python 3.10 이상 (3.12 권장). Visual Studio 2022 는 c_core\bin\wildfire.exe 가 없거나 C 코드를 고쳤을 때만
 rem  Python·Visual Studio 없이 쓰려면 make_app.bat 으로 만든 앱(dist\WildfireResponse)을 쓰면 된다.
 rem ============================================================
 setlocal
@@ -30,7 +30,7 @@ if errorlevel 1 (
     echo [준비] 필요한 라이브러리를 설치합니다. 처음 한 번만 몇 분 걸립니다...
     %PY% -m pip install --disable-pip-version-check -r tools\app\requirements_app.txt
     if errorlevel 1 (
-        echo [오류] 라이브러리 설치에 실패했습니다. 위의 오류 메시지를 확인하세요. (인터넷 연결, Python 버전 등)
+        echo [오류] 라이브러리 설치에 실패했습니다. 위의 오류 메시지와 인터넷 연결, Python 버전을 확인하세요.
         pause
         exit /b 1
     )
@@ -44,11 +44,18 @@ if not defined NEED_BUILD (
     if errorlevel 1 set "NEED_BUILD=1"
 )
 if defined NEED_BUILD (
-    echo [준비] C 엔진을 빌드합니다...
-    call c_core\build.bat
-    if errorlevel 1 (
-        pause
-        exit /b 1
+    if exist c_core\bin\wildfire.exe (
+        rem 엔진이 이미 있으면 다시 빌드해 보고, Visual Studio 가 없는 PC 처럼 빌드하지 못하면 들어 있는 엔진으로 실행
+        echo [준비] C 코드가 엔진보다 새로워 다시 빌드합니다...
+        call c_core\build.bat
+        if errorlevel 1 echo [안내] 빌드하지 못해 들어 있는 엔진 c_core\bin\wildfire.exe 로 실행합니다.
+    ) else (
+        echo [준비] C 엔진을 빌드합니다...
+        call c_core\build.bat
+        if errorlevel 1 (
+            pause
+            exit /b 1
+        )
     )
 )
 
