@@ -1,7 +1,7 @@
 """
 과제 제출용 zip 만들기:  python tools/make_submission.py   (Windows 에서는 make_submission.bat)
 
-    dist/산불 대피 안내 시스템.zip
+    dist/C언어 프로그램 소스코드 16팀-20261904_20261919.zip
       산불 대피 안내 시스템/
         처음 읽어 주세요.txt      실행·컴파일 방법 (tools/app/처음 읽어 주세요.txt)
         실행파일/                  make_app.bat 으로 만든 앱 (dist/WildfireResponse, Python 없이 실행)
@@ -27,7 +27,8 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-TOP = "산불 대피 안내 시스템"
+TOP = "산불 대피 안내 시스템"                                   # zip 안의 최상위 폴더 이름
+ZIP_NAME = "C언어 프로그램 소스코드 16팀-20261904_20261919.zip"   # 제출 파일 이름
 REPO_URL = "https://github.com/modesty0429-rgb/dieudieu/blob/main/"
 APP_DIR = ROOT / "dist" / "WildfireResponse"
 ENGINE_EXE = ROOT / "c_core" / "bin" / "wildfire.exe"
@@ -121,8 +122,9 @@ def newest_source_time() -> float:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="과제 제출용 zip 만들기")
-    parser.add_argument("--no-app", action="store_true", help="실행파일 없이 소스만 (확인용)")
-    parser.add_argument("--out", type=Path, default=ROOT / "dist" / f"{TOP}.zip")
+    parser.add_argument("--no-app", action="store_true", help="실행파일(묶은 앱) 없이 (Windows 가 아닌 곳에서 만들 때)")
+    parser.add_argument("--engine", type=Path, help="c_core/bin/wildfire.exe 대신 넣을 엔진 실행 파일")
+    parser.add_argument("--out", type=Path, default=ROOT / "dist" / ZIP_NAME)
     args = parser.parse_args()
 
     problems: list[str] = []
@@ -137,18 +139,25 @@ def main() -> int:
             problems.append("실행파일이 소스보다 오래됐습니다. 최신 코드로 make_app.bat 을 다시 실행한 뒤 이 작업을 하세요.")
 
     sources = source_files()
-    if not args.no_app:
+    engine = args.engine or (ENGINE_EXE if ENGINE_EXE.exists() else None)
+    if engine is not None:
         sources.append(Path("c_core/bin/wildfire.exe"))
     entries: list[tuple[str, Path | bytes]] = []
     present = {p.as_posix() for p in sources}
     for rel in sources:
-        if rel.as_posix() == "README.md":
+        if rel.as_posix() == "c_core/bin/wildfire.exe":
+            entries.append((rel.as_posix(), engine))
+        elif rel.as_posix() == "README.md":
             text = readme_for_zip((ROOT / rel).read_text(encoding="utf-8"), present)
             entries.append((rel.as_posix(), text.encode("utf-8")))
         else:
             entries.append((rel.as_posix(), ROOT / rel))
-    # 메모장에서 한글이 깨지지 않게 BOM 을 붙인 UTF-8
-    entries.append(("처음 읽어 주세요.txt", "\ufeff".encode("utf-8") + GUIDE.read_text(encoding="utf-8").encode("utf-8")))
+    # 안내문: 묶은 앱이 있으면 [APP] 부분, 없으면 [NOAPP] 부분만. 메모장에서 한글이 깨지지 않게 BOM 을 붙인 UTF-8
+    guide = GUIDE.read_text(encoding="utf-8")
+    keep, drop = ("NOAPP", "APP") if args.no_app else ("APP", "NOAPP")
+    guide = re.sub(rf"\[{drop}\].*?\[/{drop}\]", "", guide, flags=re.S)
+    guide = guide.replace(f"[{keep}]", "").replace(f"[/{keep}]", "")
+    entries.append(("처음 읽어 주세요.txt", "\ufeff".encode("utf-8") + guide.replace("\n", "\r\n").encode("utf-8")))
     if not args.no_app:
         entries += [(f"실행파일/{rel.as_posix()}", APP_DIR / rel) for rel in app_files()]
 
@@ -173,7 +182,7 @@ def main() -> int:
     with zipfile.ZipFile(args.out) as zf:
         names = set(zf.namelist())
         listing = zf.infolist()
-    need = REQUIRED + ([] if args.no_app else REQUIRED_WITH_APP)
+    need = REQUIRED + (["c_core/bin/wildfire.exe"] if args.no_app else REQUIRED_WITH_APP)
     missing = [n for n in need if f"{TOP}/{n}" not in names]
     secrets = [n for n in names if n.endswith("api_keys.ini")]
     longest = max(len(n) for n in names)

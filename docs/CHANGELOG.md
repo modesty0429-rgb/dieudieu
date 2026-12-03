@@ -838,7 +838,7 @@ QR·문자를 사람이 보내는 대신, 긴급재난문자처럼 그 산에 �
 - 자동 테스트 3개 추가 (기상청 자료에서도 시각 바꾸기, 자료 기간 밖은 끝으로 맞춤, 계절 평년 날씨에서 날짜 바꾸기) → 101개
 
 ## 과제 제출용 zip 만들기 (feature/submission-zip, 2026-12-03)
-- `make_submission.bat` → `tools/make_submission.py`: `dist\산불 대피 안내 시스템.zip` 생성 (zip 안 최상위 폴더 이름도 "산불 대피 안내 시스템")
+- `make_submission.bat` → `tools/make_submission.py`: `dist\C언어 프로그램 소스코드 16팀-20261904_20261919.zip` 생성 (zip 안 최상위 폴더 이름도 "산불 대피 안내 시스템")
   - 넣는 것: `처음 읽어 주세요.txt`(실행·컴파일 방법), `실행파일\`(make_app.bat 으로 만든 앱, Python 없이 실행), C 엔진 소스와 `c_core\bin\wildfire.exe`,
     gui·mobile 소스, 산 6곳 자료, API 키 양식, 빌드 도구(build.bat·실행.bat·make_app.bat·exe 묶기·휴대폰 엔진 빌드), README 와 README 에 쓰인 그림
   - 빼는 것: 개발 문서(docs/*.md, 프롬프트 기록), CLAUDE.md, git·Pages 설정, 자동 테스트·시험 도구, 실행 결과·캐시·가상환경·원본 자료, 내려받은 기상 자료, **API 키**
