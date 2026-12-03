@@ -33,6 +33,7 @@
 **배포용 앱 만들기**: 저장소 폴더의 **`make_app.bat`** 을 더블클릭합니다. (몇 분)
 `dist\WildfireResponse\WildfireResponse.exe` 와 `dist\WildfireResponse.zip` 이 생깁니다. 확인하려면 명령 창에서
 `dist\WildfireResponse\WildfireResponse.exe --selftest` → `dist\WildfireResponse\output\selftest.txt` 에 "결과: 성공".
+**과제 제출용 zip**: `make_app.bat` 다음에 **`make_submission.bat`** → `dist\산불 대피 안내 시스템.zip` (개발용 파일·API 키는 빼고 실행파일·소스·자료를 넣음).
 다시 만들 때는 앱을 닫고 실행합니다. 예전 앱 폴더는 새로 만들어지지만, 넣어 둔 API 키(`config\api_keys.ini`)는 자동으로 옮겨 둡니다 (배포용 zip 에는 넣지 않음).
 
 **직접 하려면**: `c_core\build.bat` (일반 명령 창에서도 Visual Studio 를 찾아 빌드) → `python -m pip install -r gui/requirements.txt` → `python gui/main.py`.
